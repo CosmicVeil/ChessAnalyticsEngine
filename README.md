@@ -94,10 +94,11 @@ The network trains with `BCEWithLogitsLoss`, so its final value is a logit. Live
 
 Each move carries five engine features: `centipawn_loss` (how much the move worsened the mover's evaluation), `evaluation` (the position after the move, in centipawns from White's side), `win_chance` (White's expected score on Lichess's curve), `mate` (moves to a forced mate from White's side, 0 when none), and `best_move_match` (1 when the played move is Stockfish's best move from its search of the position before the move). That search already runs to score the position, so the match flag costs no extra engine time. They come from a local Stockfish searching 5,000 nodes per position. Scores are clamped to +/-1000, a forced mate counts as the clamp value, and checkmate or stalemate positions are scored directly because they have no search score. `ml-model/engine_features.py` and `go-backend/engine.go` implement the same rules, so training and live features match.
 
-- **Training data:** `ml-model/add_engine_features.py` analyses every game in `data/sample.pgn` and `data/AI_sample.pgn`, matched to the dataset by game ID and move count. It caches one line per game, so an interrupted run resumes, then fills the five columns. Cached games that predate a column are analysed again. The untouched dataset is kept as `chess_dataset_without_engine.csv`. On 11 workers the full dataset takes about 50 minutes.
+- **Training data:** `ml-model/add_engine_features.py` analyses every game in `data/sample.pgn` and `data/AI_sample.pgn`, matched to the dataset by game ID and move count. It caches one line per game, so an interrupted run resumes, then fills the five columns. Cached games that predate a column are analysed again. The untouched dataset is kept as `chess_dataset_without_engine.csv`. On 11 workers it takes about 2 hours per 60,000 games.
+- **More games:** `ml-model/add_games.py` appends games from the same PGNs without running Kafka or Go. It computes the non-engine features in Python, and first recomputes every row already in the dataset, writing nothing if any value differs from what the Go extractor produced. It skips games the live pipeline could not score (Chess960 and custom start positions, games with no moves) and games with the same moves as another. The dataset holds 36,964 human and 30,000 AI games.
 - **Live:** the Go feature extractor runs Stockfish from `STOCKFISH_PATH`, or from `PATH`, for the positions before and after each move. Without Stockfish it logs a warning and sends zeros, which models trained on engine features will misread. The Docker image installs Debian's `stockfish` package. That package can be an older Stockfish version than the one used for training, which shifts the features slightly; for an exact match, use the same Stockfish version in both places.
 
-These features lift both models from about 88% to about 97% accuracy. Cheating games average 14.6 centipawns lost per move, against 40.2 for clean games.
+These features lift both models from about 88% to about 97% accuracy. Cheating games average about 15 centipawns lost per move, against about 40 for clean games.
 
 `best_move_match` was added because centipawn loss alone cannot separate the hardest games: many moves lose almost nothing whether or not they are the engine's choice. On the 500 training games XGBoost got most wrong, the match rate alone still separated humans from engines with AUC 0.79. A 5,000-node search is not deterministic run to run (only 23% of re-analysed centipawn-loss values were identical), so these features carry measurement noise of their own.
 
@@ -140,12 +141,40 @@ For a standalone NNUE, the trainer's cutoff is `fixed_threshold` in `train_nnue.
 
 The default target is 0.3% even though the goal is under 0.5%. A cutoff chosen on one sample drifts on another. On five fresh splits, a 0.5% calibration landed at 0.37-0.59% on test games, while 0.3% landed at 0.24-0.39%, under 0.5% every time.
 
-| Engine (held-out split, 8,090 games; calibrated at 0.3%) | Accuracy | Human games flagged AI (FPR) | AI games caught (TPR) |
+| Engine (held-out split, 20,090 games; calibrated at 0.3%) | Accuracy | Human games flagged AI (FPR) | AI games caught (TPR) |
 | --- | --- | --- | --- |
-| XGBoost alone | 97.00% | 44 / 5,120 (0.86%) | 2,771 / 2,970 (93.30%) |
-| NNUE alone | 96.13% | 23 / 5,120 (0.45%) | 2,680 / 2,970 (90.24%) |
-| **Consensus** | **95.75%** | **18 / 5,120 (0.35%)** | **2,644 / 2,970 (89.02%)** |
-| Consensus before these changes | 97.31% | 70 / 5,120 (1.37%) | 2,822 / 2,970 (95.02%) |
+| XGBoost alone | 97.41% | 154 / 11,063 (1.39%) | 8,660 / 9,027 (95.93%) |
+| NNUE alone | 95.93% | 41 / 11,063 (0.37%) | 8,251 / 9,027 (91.40%) |
+| **Consensus** | **95.77%** | **37 / 11,063 (0.33%)** | **8,214 / 9,027 (90.99%)** |
+
+Calibration moved XGBoost's cutoff from 0.83 to 0.71 and leans harder on the NNUE (0.965). Consensus keeps its low FPR, but XGBoost running alone now flags more humans than it did before (see the next table).
+
+#### Before and after: 27k to 67k games
+
+Adding 20,000 human and 20,000 AI games multiplied the training games by 2.5 (18,801 to 46,874). The saved models from before and after, each calibrated at 0.3%, on the 14,391 held-out games (7,474 human, 6,917 AI) that neither trained on:
+
+| Engine | FPR before | FPR after | AI games caught before | AI games caught after | Accuracy before | Accuracy after |
+| --- | --- | --- | --- | --- | --- | --- |
+| XGBoost alone | 0.87% | 1.34% | 91.33% | 95.95% | 95.38% | 97.36% |
+| NNUE alone | 0.41% | 0.40% | 88.56% | 91.54% | 94.29% | 95.73% |
+| **Consensus** | **0.39%** | **0.37%** | **87.18%** | **91.11%** | **93.63%** | **95.53%** |
+
+Recall at a fixed FPR is compared out of fold on all 46,874 training games. The folds and settings are identical; "before" fits only on the original games in each fold:
+
+| Recall | XGBoost | NNUE | Consensus |
+| --- | --- | --- | --- |
+| At 0.1% FPR, all games | 75.5% to 79.0% | 78.2% to 80.8% | 78.6% to 83.2% |
+| At 0.3% FPR, all games | 84.2% to 88.0% | 86.9% to 91.1% | 87.7% to 91.1% |
+| At 0.1% FPR, original games only | 71.6% to 74.7% | 61.7% to 75.6% | 76.7% to 76.6% |
+| At 0.3% FPR, original games only | 82.6% to 85.1% | 85.8% to 85.9% | 87.4% to 88.1% |
+| At 0.1% FPR, added games only | 79.1% to 83.4% | 83.2% to 87.9% | 83.2% to 88.6% |
+| At 0.3% FPR, added games only | 85.2% to 89.5% | 88.5% to 92.1% | 89.1% to 92.4% |
+
+The consensus gain is real overall (95% bootstrap intervals: +1.3 to +6.4 points at 0.1%, +2.5 to +4.5 at 0.3%; these cover which games were sampled, not retraining noise). But it comes almost entirely from the added games, which cover other TCEC seasons and engines. On the original games consensus barely moved. So the new data mostly taught the models kinds of games they had not seen, rather than sharpening the ones they had. The 0.1% rows for the original games rest on 11 human games, so treat them as rough.
+
+#### Old pipeline against the recalibrated one
+
+The rest of this section was measured on the original 27k games.
 
 Five fresh 70/30 grouped splits (seeds 301-305) retrain the old pipeline (old data and settings) and the new one on identical games. Paired new-minus-old differences on the test games:
 
@@ -159,13 +188,13 @@ Five fresh 70/30 grouped splits (seeds 301-305) retrain the old pipeline (old da
 
 ### Limits: why not 0.1% false positives at 99% accuracy
 
-Both together are out of reach on this data. The evidence, all from training games or fresh splits:
+Both together are out of reach on this data. The evidence, all from training games or fresh splits (points marked \* were measured on the original 27k games):
 
-- **The trade-off curve.** Out-of-fold, consensus at 0.1% FPR catches 77% of AI games (91.5% accuracy); at 0% FPR it catches 61%. 99% accuracy with at most 0.1% FPR would need about 97.4% recall at that FPR. Calibrated at 0.1%, fresh splits averaged 0.17% FPR and 92.1% accuracy.
-- **The remaining false positives are real overlap, not model bugs.** At the 0.1% point, 9 of the 11 human games flagged out of fold involve IMs or GMs, or players rated 2340-2790, in 3-minute blitz. Most lost fewer centipawns per move than 70-97% of the engine games (one IM-vs-IM game: 215 plies at 5.6 cp/move), and two unrelated model families score them as engine-like. No classifier over these features can clear them without also clearing most engine games.
-- **Hyperparameters are exhausted.** XGBoost depths 4 to 12 scored within 0.0002 cross-validated AUC of each other.
-- **More data helps, but slowly.** XGBoost's recall at 0.1% FPR went 57%, 61%, 65%, 72% as training games doubled from 1.9k to 15k: about 4 points per doubling. Reaching 97% that way would take roughly 60 times more data.
-- **The test set cannot certify it.** With 5,120 human test games, even 5 false positives (0.098%) only bounds the true rate below 0.21% at 95% confidence. Showing under 0.1% needs zero false positives in about 3,000 human games, or far more human test games.
+- **The trade-off curve.** Out-of-fold, consensus at 0.1% FPR catches 83% of AI games (92.4% accuracy); at 0% FPR it catches 53%. 99% accuracy with at most 0.1% FPR would need about 97.9% recall at that FPR.
+- **The remaining false positives are real overlap, not model bugs.** \* At the 0.1% point, 9 of the 11 human games flagged out of fold involve IMs or GMs, or players rated 2340-2790, in 3-minute blitz. Most lost fewer centipawns per move than 70-97% of the engine games (one IM-vs-IM game: 215 plies at 5.6 cp/move), and two unrelated model families score them as engine-like. No classifier over these features can clear them without also clearing most engine games.
+- **Hyperparameters are exhausted.** \* XGBoost depths 4 to 12 scored within 0.0002 cross-validated AUC of each other.
+- **More data helps, but slowly and unevenly.** XGBoost's recall at 0.1% FPR went 57%, 61%, 65%, 72% as training games doubled from 1.9k to 15k\*, about 4 points per doubling. Growing the training games 2.5 times (1.3 doublings) then added 3.5 points for XGBoost and 4.6 for consensus, or about 2.7 and 3.5 per doubling, with almost none of the consensus gain on the original kinds of games. More of the same data is unlikely to reach 97.9%.
+- **The test set is now large enough to certify 0.1%, but the shipped models are not set for it.** With 11,063 human test games, at most 5 false positives would bound the true rate below 0.1% at 95% confidence. The shipped 0.3% calibration flags 37, and a 0.1% calibration was not tested on these games.
 
 Also note what these numbers measure: the AI class is TCEC engine-vs-engine games and the human class is elite Lichess blitz. Real cheating, where a human consults an engine for some moves, is harder to detect than this, so treat these rates as a best case.
 
@@ -295,6 +324,14 @@ Keep Flask and both web adapter workers separate from the core launcher, with ea
 ```
 
 Open `http://127.0.0.1:5000`. The health endpoint is `GET /api/health`.
+
+To add more games to the dataset (then fill their Stockfish columns and retrain every engine, as below):
+
+```bash
+cd ml-model
+../.venv/bin/python add_games.py --verify-only
+../.venv/bin/python add_games.py --human 20000 --ai 20000
+```
 
 To fill the dataset's Stockfish columns (requires `brew install stockfish`; resumable):
 
