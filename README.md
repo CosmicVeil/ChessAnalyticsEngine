@@ -188,13 +188,17 @@ Five fresh 70/30 grouped splits (seeds 301-305) retrain the old pipeline (old da
 
 ### Limits: why not 0.1% false positives at 99% accuracy
 
-Both together are out of reach on this data. The evidence, all from training games or fresh splits (points marked \* were measured on the original 27k games):
+Nothing tried here gets close to both together. This is strong evidence, not a mathematical proof: a new kind of feature could still change it. The evidence, from training games and fresh splits (points marked \* were measured on the original 27k games):
 
-- **The trade-off curve.** Out-of-fold, consensus at 0.1% FPR catches 83% of AI games (92.4% accuracy); at 0% FPR it catches 53%. 99% accuracy with at most 0.1% FPR would need about 97.9% recall at that FPR.
-- **The remaining false positives are real overlap, not model bugs.** \* At the 0.1% point, 9 of the 11 human games flagged out of fold involve IMs or GMs, or players rated 2340-2790, in 3-minute blitz. Most lost fewer centipawns per move than 70-97% of the engine games (one IM-vs-IM game: 215 plies at 5.6 cp/move), and two unrelated model families score them as engine-like. No classifier over these features can clear them without also clearing most engine games.
+- **The trade-off curve.** Out-of-fold, consensus at 0.1% FPR catches 83% of AI games (92.4% accuracy); at 0% FPR it catches 53%. 99% accuracy with at most 0.1% FPR would need about 97.9% recall at that FPR. Calibrated at 0.1%, fresh splits averaged 0.17% FPR and 92.1% accuracy.\*
+- **The remaining false positives look like real overlap.** \* At the 0.1% point (audited on an earlier training run), 7 of the 11 human games flagged out of fold involve an IM or GM, all in 3-minute blitz. Most lost fewer centipawns per move than 70-97% of the engine games (one IM-vs-IM game: 215 plies at 5.6 cp/move), and two unrelated model families score them as engine-like. A cutoff strict enough to clear them also clears many engine games.
 - **Hyperparameters are exhausted.** \* XGBoost depths 4 to 12 scored within 0.0002 cross-validated AUC of each other.
 - **More data helps, but slowly and unevenly.** XGBoost's recall at 0.1% FPR went 57%, 61%, 65%, 72% as training games doubled from 1.9k to 15k\*, about 4 points per doubling. Growing the training games 2.5 times (1.3 doublings) then added 3.5 points for XGBoost and 4.6 for consensus, or about 2.7 and 3.5 per doubling, with almost none of the consensus gain on the original kinds of games. More of the same data is unlikely to reach 97.9%.
 - **The test set is now large enough to certify 0.1%, but the shipped models are not set for it.** With 11,063 human test games, at most 5 false positives would bound the true rate below 0.1% at 95% confidence. The shipped 0.3% calibration flags 37, and a 0.1% calibration was not tested on these games.
+
+How far to trust the old-pipeline-against-recalibrated numbers (27k games): most of the drop in false positives comes from stricter cutoffs, not better models. With the best cutoffs chosen in hindsight on the single held-out split, old and new models are about tied at 5-70 false positives. The fresh splits do favour the new pipeline, but they reuse games that were also used to choose its features and settings, so their gains may be slightly optimistic.
+
+**Known problem: games with clock times.** `time_delta` is zero in every human training game and non-zero in only 41 AI games, so the NNUE never learned what normal clocks look like. Uploaded PGNs often carry clocks. On the 27k-game models, with simulated 3-minute clocks added to the held-out games, the NNUE's false positive rate rose from 0.45% to 3.8%, and consensus recall fell from 89% to 74% (its false positive rate went from 0.35% to 0.43%). XGBoost was unaffected. The 67k-game models have not been tested this way, but none of the added games have clocks, so expect the same weakness.
 
 Also note what these numbers measure: the AI class is TCEC engine-vs-engine games and the human class is elite Lichess blitz. Real cheating, where a human consults an engine for some moves, is harder to detect than this, so treat these rates as a best case.
 
