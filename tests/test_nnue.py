@@ -246,7 +246,7 @@ class TrainingTests(unittest.TestCase):
                     "GameID": f"game-{game}",
                     "move_number": int(move_number),
                     "complexity_score": float(rng.integers(0, 50) + 20 * cheating),
-                    "time_delta": float(rng.normal(0, 5)),
+                    "centipawn_loss": float(rng.normal(0, 5)),
                     "Cheating": cheating,
                 })
         return pd.DataFrame(rows)
@@ -258,10 +258,26 @@ class TrainingTests(unittest.TestCase):
             dataframe, order
         )
 
-        self.assertEqual(columns, ["move_number", "complexity_score", "time_delta"])
+        self.assertEqual(columns, ["move_number", "complexity_score", "centipawn_loss"])
         np.testing.assert_array_equal(lengths, [8, 8, 8])
         first_game = dataframe[dataframe["GameID"] == "game-2"].sort_values("move_number")
         np.testing.assert_array_equal(moves[:8], first_game[columns].to_numpy("float32"))
+
+    def test_training_inputs_ignore_clock_times(self):
+        dataframe = self.synthetic_dataframe(games=4)
+        clocked = dataframe.assign(time_delta=np.arange(len(dataframe), dtype="float64"))
+        original = clocked.copy()
+        unclocked = dataframe.assign(time_delta=0)
+
+        features, _ = self.training_data.prepare_game_training_data(clocked)
+        expected, _ = self.training_data.prepare_game_training_data(unclocked)
+        pd.testing.assert_frame_equal(features, expected)
+        for actual, wanted in zip(
+            self.training_data.prepare_game_move_sequences(clocked, features.index),
+            self.training_data.prepare_game_move_sequences(unclocked, features.index),
+        ):
+            np.testing.assert_array_equal(actual, wanted)
+        pd.testing.assert_frame_equal(clocked, original)
 
     def test_move_sequences_reject_moves_from_unknown_games(self):
         dataframe = self.synthetic_dataframe(games=2)
@@ -425,13 +441,35 @@ class EngineSwitchTests(unittest.TestCase):
     def test_collector_publishes_ordered_moves_for_the_nnue_engine(self):
         live_scoring = load_module("live_scoring_engine", "python-pipeline/live_scoring.py")
         collector = live_scoring.GameFeatureCollector(["move_count"])
-        collector.add_feature({"game_id": "g", "move_number": 2, "time_delta": 4.0, "move": "e5"})
-        collector.add_feature({"game_id": "g", "move_number": 1, "time_delta": 3.0, "move": "e4"})
+        collector.add_feature({"game_id": "g", "move_number": 2, "centipawn_loss": 4.0, "move": "e5"})
+        collector.add_feature({"game_id": "g", "move_number": 1, "centipawn_loss": 3.0, "move": "e4"})
 
         completed_game = collector.prepare_completed_game("g")
-        self.assertEqual(completed_game["move_columns"], ["move_number", "time_delta"])
+        self.assertEqual(completed_game["move_columns"], ["move_number", "centipawn_loss"])
         self.assertEqual(completed_game["moves"], [[1.0, 3.0], [2.0, 4.0]])
         self.assertEqual(completed_game["features"], {"move_count": 2.0})
+
+    def test_clock_times_do_not_change_what_the_live_collector_publishes(self):
+        live_scoring = load_module("live_scoring_engine", "python-pipeline/live_scoring.py")
+        schema = ["move_count", "time_delta_mean", "time_delta_max", "complexity_score_mean"]
+
+        def publish(time_deltas):
+            collector = live_scoring.GameFeatureCollector(schema)
+            for number, time_delta in enumerate(time_deltas, start=1):
+                collector.add_feature({
+                    "game_id": "g",
+                    "move_number": number,
+                    "complexity_score": 20 + number,
+                    "time_delta": time_delta,
+                })
+            return collector.prepare_completed_game("g")
+
+        clocked = publish([0, 1.5, -178.0, 12.25])
+        self.assertEqual(clocked, publish([0, 0, 0, 0]))
+        # The column stays, zeroed, so saved models still find it by name.
+        self.assertIn("time_delta", clocked["move_columns"])
+        self.assertEqual(clocked["features"]["time_delta_max"], 0.0)
+        self.assertEqual(clocked["features"]["complexity_score_mean"], 22.5)
 
 
 if __name__ == "__main__":

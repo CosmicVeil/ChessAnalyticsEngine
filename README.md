@@ -198,7 +198,16 @@ Nothing tried here gets close to both together. This is strong evidence, not a m
 
 How far to trust the old-pipeline-against-recalibrated numbers (27k games): most of the drop in false positives comes from stricter cutoffs, not better models. With the best cutoffs chosen in hindsight on the single held-out split, old and new models are about tied at 5-70 false positives. The fresh splits do favour the new pipeline, but they reuse games that were also used to choose its features and settings, so their gains may be slightly optimistic.
 
-**Known problem: games with clock times.** `time_delta` is zero in every human training game and non-zero in only 41 AI games, so the NNUE never learned what normal clocks look like. Uploaded PGNs often carry clocks. On the 27k-game models, with simulated 3-minute clocks added to the held-out games, the NNUE's false positive rate rose from 0.45% to 3.8%, and consensus recall fell from 89% to 74% (its false positive rate went from 0.35% to 0.43%). XGBoost was unaffected. The 67k-game models have not been tested this way, but none of the added games have clocks, so expect the same weakness.
+**Clock times are ignored on purpose.** `time_delta` is zero in every human training game and non-zero in only 41 AI games, so no model learned what normal clocks look like. It also subtracts the mover's clock from the opponent's, so it is not thinking time. Uploaded PGNs often carry clocks, and the models used to misread them. `move_feature_frame` in `ml-model/training_data.py` now zeroes the column for training and live scoring alike. On the 20,090 held-out games with simulated clocks (3+0, 3+2, 10+0 and 90+30), scored by the same saved models:
+
+| Human games flagged AI | No clocks | With clocks, before the fix | With clocks, after the fix |
+| --- | --- | --- | --- |
+| XGBoost alone | 1.39% | 1.39% | 1.39% |
+| NNUE alone | 0.37% | 90.4-99.9% | 0.37% |
+| **Consensus** | **0.33%** | **1.38-1.39%** | **0.33%** |
+| PyTorch | 6.27% | 6.7-66.4% | 6.27% |
+
+Before the fix the NNUE flagged nearly everything, so consensus was only as strict as XGBoost. To use clocks as a real signal, fix the calculation in the Go extractor, add human and AI games with clocks from similar time controls, retrain, and then remove the column from `IGNORED_COLUMNS`.
 
 Also note what these numbers measure: the AI class is TCEC engine-vs-engine games and the human class is elite Lichess blitz. Real cheating, where a human consults an engine for some moves, is harder to detect than this, so treat these rates as a best case.
 

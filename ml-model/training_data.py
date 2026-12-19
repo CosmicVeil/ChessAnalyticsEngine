@@ -5,6 +5,11 @@ from sklearn.model_selection import GroupShuffleSplit
 
 LABEL_COLUMN = "Cheating"
 GAME_AGGREGATIONS = ("mean", "std", "min", "max", "last")
+# Columns the models must not learn from or react to. Almost no training game
+# has clock times, so time_delta is 0 in all but 41 of them and a real clock is
+# an input no model has seen. It also subtracts the mover's clock from the
+# opponent's, so it is not thinking time.
+IGNORED_COLUMNS = ("time_delta",)
 
 
 def get_game_ids(dataframe: pd.DataFrame) -> pd.Series:
@@ -58,9 +63,17 @@ def aggregate_game_features(dataframe: pd.DataFrame) -> pd.DataFrame:
 
 
 def move_feature_frame(dataframe: pd.DataFrame) -> pd.DataFrame:
-    """Select the numeric per-move columns that game aggregation also uses."""
-    return dataframe.select_dtypes(include="number").drop(
+    """Select the numeric per-move columns that game aggregation also uses.
+
+    Training and the live collector both build their inputs here. Ignored
+    columns are zeroed rather than dropped, so saved models and their feature
+    schema stay valid.
+    """
+    numeric = dataframe.select_dtypes(include="number").drop(
         columns=[LABEL_COLUMN], errors="ignore"
+    )
+    return numeric.assign(
+        **{column: 0.0 for column in IGNORED_COLUMNS if column in numeric.columns}
     )
 
 
