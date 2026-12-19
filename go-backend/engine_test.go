@@ -89,6 +89,30 @@ func TestAnalyzeLastMoveMeasuresLossFromTheMoversSide(t *testing.T) {
 	}
 }
 
+func TestAnalyzeLastMoveFlagsTheEnginesBestMove(t *testing.T) {
+	game := playMoves(t, "e4", "e5")
+	last := game.MoveHistory()[1]
+	evaluator := fakeEvaluator{last.PrePosition.String(): {BestMove: "e7e5"}}
+	analysis, err := analyzeLastMove(evaluator, game)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !analysis.BestMoveMatch {
+		t.Fatal("e5 was the engine's best move, so it must match")
+	}
+
+	evaluator[last.PrePosition.String()] = positionScore{BestMove: "c7c5"}
+	if analysis, _ = analyzeLastMove(evaluator, game); analysis.BestMoveMatch {
+		t.Fatal("a move other than the best move must not match")
+	}
+
+	// A position the engine could not search has no best move to match.
+	evaluator[last.PrePosition.String()] = positionScore{}
+	if analysis, _ = analyzeLastMove(evaluator, game); analysis.BestMoveMatch {
+		t.Fatal("an empty best move must never match")
+	}
+}
+
 func TestAnalyzeLastMoveRejectsEmptyGames(t *testing.T) {
 	if _, err := analyzeLastMove(fakeEvaluator{}, chess.NewGame()); err == nil {
 		t.Fatal("expected an error for a game with no moves")
@@ -134,5 +158,9 @@ func TestStockfishEvaluatorFindsFoolsMate(t *testing.T) {
 	}
 	if mate.Evaluation != -evaluationClamp || mate.CentipawnLoss != 0 {
 		t.Fatalf("mating move analysis = %+v", mate)
+	}
+	// Qh4# is the only mate in one, so a real search must pick it.
+	if !mate.BestMoveMatch {
+		t.Fatalf("Stockfish's best move should be the mate, analysis = %+v", mate)
 	}
 }

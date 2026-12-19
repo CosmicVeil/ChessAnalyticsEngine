@@ -11,6 +11,11 @@ import numpy as np
 MODELS_DIRECTORY = Path(__file__).with_name("models")
 XGBOOST_PREPROCESSING_FILENAME = "xgboost_preprocessing.json"
 XGBOOST_PREPROCESSING_VERSION = 1
+# Cutoff on XGBoost's raw probability. 0.5 is the plain classifier; anything
+# else is folded into the score (see threshold_adjusted_score) so every live
+# worker keeps the shared ``score >= 0.5`` rule. Sidecars written before this
+# field existed omit it and mean 0.5.
+DEFAULT_DECISION_THRESHOLD = 0.5
 
 
 class ModelArtifactError(ValueError):
@@ -31,6 +36,29 @@ def prepare_min_max_splits(features, train_index, test_index):
     return X_train, X_test, minimum.astype("float32"), safe_range
 
 
+def threshold_adjusted_score(probability, threshold: float):
+    """Shift a probability so ``score >= 0.5`` exactly when ``probability >= threshold``.
+
+    The shift happens in logit space, the same way the NNUE folds its cutoff
+    into ``decision_offset``: score = sigmoid(logit(p) - logit(threshold)).
+    The result stays between zero and one and keeps the games' order.
+    """
+    probability = np.clip(np.asarray(probability, dtype="float64"), 1e-12, 1 - 1e-12)
+    offset = np.log(threshold / (1.0 - threshold))
+    logits = np.log(probability / (1.0 - probability)) - offset
+    return 1.0 / (1.0 + np.exp(-logits))
+
+
+def _validate_decision_threshold(value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ModelArtifactError("decision_threshold: expected a number")
+    if not np.isfinite(value) or not 0.0 < value < 1.0:
+        raise ModelArtifactError(
+            "decision_threshold: expected a value strictly between 0 and 1"
+        )
+    return float(value)
+
+
 def feature_schema_fingerprint(feature_names: Sequence[str]) -> str:
     encoded = json.dumps(list(feature_names), separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
@@ -41,6 +69,7 @@ def save_xgboost_preprocessing(
     minimum,
     safe_range,
     model_directory=MODELS_DIRECTORY,
+    decision_threshold=DEFAULT_DECISION_THRESHOLD,
 ):
     if isinstance(feature_names, (str, bytes)):
         raise ModelArtifactError(
@@ -73,6 +102,7 @@ def save_xgboost_preprocessing(
         "feature_schema_sha256": feature_schema_fingerprint(names),
         "minimum": minimum_values.tolist(),
         "range": range_values.tolist(),
+        "decision_threshold": _validate_decision_threshold(decision_threshold),
     }
     _validate_xgboost_preprocessing(payload, names)
 
@@ -160,6 +190,8 @@ def _validate_xgboost_preprocessing(metadata, expected_feature_names):
     safe_range = _validate_numeric_vector(metadata, "range", len(feature_names))
     if np.any(safe_range <= 0):
         raise ModelArtifactError("range: every value must be greater than zero")
+    if "decision_threshold" in metadata:
+        _validate_decision_threshold(metadata["decision_threshold"])
 
     return minimum, safe_range
 
@@ -193,6 +225,20 @@ def load_xgboost_preprocessing(
 
     _validate_xgboost_preprocessing(metadata, expected_feature_names)
     return metadata
+
+
+def set_xgboost_decision_threshold(threshold, model_directory=MODELS_DIRECTORY):
+    """Rewrite only the cutoff of an existing, valid preprocessing sidecar."""
+    metadata = load_xgboost_preprocessing(model_directory)
+    metadata["decision_threshold"] = _validate_decision_threshold(threshold)
+    _validate_xgboost_preprocessing(metadata, None)
+    path = model_directory / XGBOOST_PREPROCESSING_FILENAME
+    path.write_text(json.dumps(metadata), encoding="utf-8")
+    return path
+
+
+def xgboost_decision_threshold(preprocessing) -> float:
+    return float(preprocessing.get("decision_threshold", DEFAULT_DECISION_THRESHOLD))
 
 
 def transform_xgboost_features(

@@ -123,6 +123,15 @@ class XGBoostScoringTests(unittest.TestCase):
         np.testing.assert_allclose(model.values, [[1.0, 3.0]])
         self.assertEqual(score, 0.75)
 
+    def test_score_folds_the_sidecar_threshold_into_the_half_cutoff(self):
+        preprocessing = {**preprocessing_fixture(), "decision_threshold": 0.75}
+        # CapturingModel returns a positive-class probability of 0.75, exactly
+        # the threshold, so the adjusted score sits on the shared 0.5 cutoff.
+        score = module.score_completed_game(
+            CapturingModel(), {"a": 15.0, "b": 8.0}, ["a", "b"], preprocessing
+        )
+        self.assertAlmostEqual(score, 0.5)
+
     def test_score_rejects_malformed_model_output(self):
         cases = {
             "rank one": np.array([0.25, 0.75], dtype="float32"),

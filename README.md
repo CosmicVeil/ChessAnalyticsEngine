@@ -92,12 +92,14 @@ The network trains with `BCEWithLogitsLoss`, so its final value is a logit. Live
 
 ### Stockfish engine features
 
-Each move carries four engine features: `centipawn_loss` (how much the move worsened the mover's evaluation), `evaluation` (the position after the move, in centipawns from White's side), `win_chance` (White's expected score on Lichess's curve), and `mate` (moves to a forced mate from White's side, 0 when none). They come from a local Stockfish searching 5,000 nodes per position. Scores are clamped to +/-1000, a forced mate counts as the clamp value, and checkmate or stalemate positions are scored directly because they have no search score. `ml-model/engine_features.py` and `go-backend/engine.go` implement the same rules, so training and live features match.
+Each move carries five engine features: `centipawn_loss` (how much the move worsened the mover's evaluation), `evaluation` (the position after the move, in centipawns from White's side), `win_chance` (White's expected score on Lichess's curve), `mate` (moves to a forced mate from White's side, 0 when none), and `best_move_match` (1 when the played move is Stockfish's best move from its search of the position before the move). That search already runs to score the position, so the match flag costs no extra engine time. They come from a local Stockfish searching 5,000 nodes per position. Scores are clamped to +/-1000, a forced mate counts as the clamp value, and checkmate or stalemate positions are scored directly because they have no search score. `ml-model/engine_features.py` and `go-backend/engine.go` implement the same rules, so training and live features match.
 
-- **Training data:** `ml-model/add_engine_features.py` analyses every game in `data/sample.pgn` and `data/AI_sample.pgn`, matched to the dataset by game ID and move count. It caches one line per game, so an interrupted run resumes, then fills the four columns. The untouched dataset is kept as `chess_dataset_without_engine.csv`. On 11 workers the full dataset takes about 50 minutes.
+- **Training data:** `ml-model/add_engine_features.py` analyses every game in `data/sample.pgn` and `data/AI_sample.pgn`, matched to the dataset by game ID and move count. It caches one line per game, so an interrupted run resumes, then fills the five columns. Cached games that predate a column are analysed again. The untouched dataset is kept as `chess_dataset_without_engine.csv`. On 11 workers the full dataset takes about 50 minutes.
 - **Live:** the Go feature extractor runs Stockfish from `STOCKFISH_PATH`, or from `PATH`, for the positions before and after each move. Without Stockfish it logs a warning and sends zeros, which models trained on engine features will misread. The Docker image installs Debian's `stockfish` package. That package can be an older Stockfish version than the one used for training, which shifts the features slightly; for an exact match, use the same Stockfish version in both places.
 
 These features lift both models from about 88% to about 97% accuracy. Cheating games average 14.6 centipawns lost per move, against 40.2 for clean games.
+
+`best_move_match` was added because centipawn loss alone cannot separate the hardest games: many moves lose almost nothing whether or not they are the engine's choice. On the 500 training games XGBoost got most wrong, the match rate alone still separated humans from engines with AUC 0.79. A 5,000-node search is not deterministic run to run (only 23% of re-analysed centipawn-loss values were identical), so these features carry measurement noise of their own.
 
 ### NNUE engine (switchable alternative to XGBoost)
 
@@ -105,13 +107,13 @@ These features lift both models from about 88% to about 97% accuracy. Cheating g
 
 - **Sparse per-move features.** Each move switches on a few one-hot features: a quantile bucket for each move statistic, a *game phase x bucket* cross (the analogue of HalfKP's king x piece cross), and a *previous bucket x current bucket* transition with the same player's last move (lag 2).
 - **Efficiently updatable accumulator.** The first layer is linear, so a game's accumulator is the running sum of its moves' active weight columns. `NNUEAccumulator.push_move` adds one move at a time, and the live worker scores games this way. Training uses the equivalent per-game feature histogram because it batches faster.
-- **Head.** accumulator + dense game features -> ClippedReLU -> 32 -> 32 -> 1, averaged over a 5-seed ensemble.
+- **Head.** accumulator + dense game features -> ClippedReLU -> 32 -> 32 -> 1, averaged over an 8-seed ensemble trained with dropout 0.5 and weight decay 0.05. The heavier regularisation was chosen on out-of-fold scores: it raised recall at a 0.1% false positive rate from 49% to 62%, while a larger network fell to 33%.
 
 Unlike XGBoost, which only sees each game's mean/std/min/max/last summaries, the NNUE reads every move. The collector therefore adds an ordered `moves` matrix (plus `move_columns`) to each `chess-game-features` message. The other workers ignore that field.
 
-`train_nnue.py` uses the same grouped train/test split as `train_xgboost.py`. Inside the training games, 5-fold cross-fitting picks the epoch count and logs the out-of-fold accuracy/FPR curve. The model is then refit on every training game. The 0.55 cutoff is folded into the output logit, so the shared `score >= 0.5` rule applies it.
+`train_nnue.py` uses the same grouped train/test split as `train_xgboost.py`. Inside the training games, 5-fold cross-fitting picks the epoch count and logs the out-of-fold accuracy/FPR curve. The model is then refit on every training game. Its cutoff is folded into the output logit, so the shared `score >= 0.5` rule applies it. The trainer writes 0.55; `calibrate_consensus.py` then replaces it with the consensus cutoff (see below).
 
-Measured against XGBoost (same features, same data, with Stockfish engine features), using the NNUE's fixed 0.55 cutoff:
+The comparison below predates `best_move_match` and the current model settings. Measured against XGBoost (same features, same data, with Stockfish engine features), using the NNUE's fixed 0.55 cutoff:
 
 | Evaluation | XGBoost accuracy / FPR | NNUE accuracy / FPR |
 | --- | --- | --- |
@@ -128,17 +130,44 @@ Both gaps are many standard errors wide, so the NNUE is reliably better on both 
 
 Before the engine features existed, the same comparison on fresh splits (seeds 101-110) showed the NNUE with a lower FPR (0.80 points, SE 0.19) but statistically tied accuracy (0.13 points lower, SE 0.10). The engine features are what opened the accuracy gap.
 
-The cutoff is `fixed_threshold` in `train_nnue.py`; set it to `None` to pick one from out-of-fold scores, and use the out-of-fold accuracy/FPR curve the trainer prints to choose a different trade-off.
+For a standalone NNUE, the trainer's cutoff is `fixed_threshold` in `train_nnue.py`; set it to `None` to pick one from out-of-fold scores. `calibrate_consensus.py` overwrites it.
 
 ### Consensus engine (XGBoost AND NNUE)
 
-`CHESS_ENGINE=consensus` runs both the XGBoost and NNUE workers and flags a game as AI only when **both** do. Its score is `min(xgboost, nnue)`, which crosses the shared 0.5 cutoff exactly when both scores do. The individual scores are kept in the result's `engine_scores` field. Requiring agreement trades some recall for fewer false accusations:
+`CHESS_ENGINE=consensus` runs both the XGBoost and NNUE workers and flags a game as AI only when **both** do. Its score is `min(xgboost, nnue)`, which crosses the shared 0.5 cutoff exactly when both scores do. The individual scores are kept in the result's `engine_scores` field.
 
-| Engine (held-out split, 8,090 games) | Accuracy | Human games flagged AI (FPR) | AI games caught (TPR) |
+**Calibrated for few false accusations.** `calibrate_consensus.py` picks the two cutoffs (XGBoost probability >= `tx` and NNUE probability >= `tn`) that catch the most AI games while flagging at most a target share of human games. It searches exactly over the out-of-fold scores both trainers save for every training game, so test games never influence it. Each cutoff is folded into its model (`decision_threshold` in `xgboost_preprocessing.json`, `decision_offset` in `nnue_model.pt`), so live workers keep the `score >= 0.5` rule. Neither cutoff goes below 0.5, so an engine running alone is never looser than before.
+
+The default target is 0.3% even though the goal is under 0.5%. A cutoff chosen on one sample drifts on another. On five fresh splits, a 0.5% calibration landed at 0.37-0.59% on test games, while 0.3% landed at 0.24-0.39%, under 0.5% every time.
+
+| Engine (held-out split, 8,090 games; calibrated at 0.3%) | Accuracy | Human games flagged AI (FPR) | AI games caught (TPR) |
 | --- | --- | --- | --- |
-| XGBoost | 97.17% | 127 / 5,120 (2.48%) | 2,868 / 2,970 (96.57%) |
-| NNUE | 97.58% | 87 / 5,120 (1.70%) | 2,861 / 2,970 (96.33%) |
-| Consensus | 97.31% | 70 / 5,120 (1.37%) | 2,822 / 2,970 (95.02%) |
+| XGBoost alone | 97.00% | 44 / 5,120 (0.86%) | 2,771 / 2,970 (93.30%) |
+| NNUE alone | 96.13% | 23 / 5,120 (0.45%) | 2,680 / 2,970 (90.24%) |
+| **Consensus** | **95.75%** | **18 / 5,120 (0.35%)** | **2,644 / 2,970 (89.02%)** |
+| Consensus before these changes | 97.31% | 70 / 5,120 (1.37%) | 2,822 / 2,970 (95.02%) |
+
+Five fresh 70/30 grouped splits (seeds 301-305) retrain the old pipeline (old data and settings) and the new one on identical games. Paired new-minus-old differences on the test games:
+
+| Metric | Old | New | Difference (standard error) | New better on |
+| --- | --- | --- | --- | --- |
+| Consensus AUC | 0.9961 | 0.9969 | +0.0009 (0.0001) | 5 of 5 |
+| Accuracy at the old cutoffs (0.5 / 0.55) | 97.11% | 97.61% | +0.50 points (0.11) | 5 of 5 |
+| FPR at the old cutoffs | 1.35% | 1.10% | -0.25 points (0.04) | 5 of 5 |
+| Recall, both calibrated at 0.5% FPR | 89.1% | 91.2% | +2.1 points (0.5) | 5 of 5 |
+| Accuracy, both calibrated at 0.5% FPR | 95.6% | 96.4% | +0.8 points (0.15) | 5 of 5 |
+
+### Limits: why not 0.1% false positives at 99% accuracy
+
+Both together are out of reach on this data. The evidence, all from training games or fresh splits:
+
+- **The trade-off curve.** Out-of-fold, consensus at 0.1% FPR catches 77% of AI games (91.5% accuracy); at 0% FPR it catches 61%. 99% accuracy with at most 0.1% FPR would need about 97.4% recall at that FPR. Calibrated at 0.1%, fresh splits averaged 0.17% FPR and 92.1% accuracy.
+- **The remaining false positives are real overlap, not model bugs.** At the 0.1% point, 9 of the 11 human games flagged out of fold involve IMs or GMs, or players rated 2340-2790, in 3-minute blitz. Most lost fewer centipawns per move than 70-97% of the engine games (one IM-vs-IM game: 215 plies at 5.6 cp/move), and two unrelated model families score them as engine-like. No classifier over these features can clear them without also clearing most engine games.
+- **Hyperparameters are exhausted.** XGBoost depths 4 to 12 scored within 0.0002 cross-validated AUC of each other.
+- **More data helps, but slowly.** XGBoost's recall at 0.1% FPR went 57%, 61%, 65%, 72% as training games doubled from 1.9k to 15k: about 4 points per doubling. Reaching 97% that way would take roughly 60 times more data.
+- **The test set cannot certify it.** With 5,120 human test games, even 5 false positives (0.098%) only bounds the true rate below 0.21% at 95% confidence. Showing under 0.1% needs zero false positives in about 3,000 human games, or far more human test games.
+
+Also note what these numbers measure: the AI class is TCEC engine-vs-engine games and the human class is elite Lichess blitz. Real cheating, where a human consults an engine for some moves, is harder to detect than this, so treat these rates as a best case.
 
 Authenticated web submissions persist an engine choice of `xgboost`, `nnue`, or `consensus` on each analysis job. The supervisor runs both optional engine workers; each worker scores only jobs that require it, and the reporter joins the required outputs per game. The joined result keeps the existing `xgboost_*` compatibility fields while its `engine` metadata records which engine produced them. `CHESS_ENGINE` remains available for focused standalone/debug reporter runs.
 
@@ -281,14 +310,17 @@ cd ml-model
 ../.venv/bin/python train_xgboost.py
 ```
 
-To train the NNUE engine (writes `ml-model/models/nnue_model.pt`), compare both engines on the shared test split, or compare them with 5-fold grouped cross-validation (slower, retrains both per fold):
+To train the NNUE engine (writes `ml-model/models/nnue_model.pt`), set the consensus cutoffs from both engines' out-of-fold scores (always rerun after retraining either engine), compare the engines on the shared test split, or compare them with 5-fold grouped cross-validation (slower, retrains both per fold):
 
 ```bash
 cd ml-model
 ../.venv/bin/python train_nnue.py
+../.venv/bin/python calibrate_consensus.py --target-fpr 0.003
 ../.venv/bin/python compare_engines.py
 ../.venv/bin/python compare_engines.py --cv 5
 ```
+
+The feature schema is shared by all three engines, so after adding a feature retrain PyTorch too (`train_torch.py`), or its worker refuses to start.
 
 Then run the pipeline with the NNUE engine in place of XGBoost:
 

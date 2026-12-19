@@ -2,7 +2,11 @@
 
 import numpy as np
 
-from model_preprocessing import transform_xgboost_features
+from model_preprocessing import (
+    threshold_adjusted_score,
+    transform_xgboost_features,
+    xgboost_decision_threshold,
+)
 
 
 def score_completed_game(
@@ -11,7 +15,11 @@ def score_completed_game(
     feature_schema,
     preprocessing,
 ) -> float:
-    """Transform one completed game and return its positive-class score."""
+    """Transform one completed game and return its positive-class score.
+
+    The sidecar's decision threshold is folded in, so ``score >= 0.5`` means
+    the raw probability reached that threshold.
+    """
     transformed = transform_xgboost_features(
         feature_values,
         feature_schema,
@@ -30,4 +38,8 @@ def score_completed_game(
     if np.any((probabilities < 0.0) | (probabilities > 1.0)):
         raise ValueError("predict_proba probabilities must be between zero and one")
 
-    return float(probabilities[0, 1])
+    return float(
+        threshold_adjusted_score(
+            probabilities[0, 1], xgboost_decision_threshold(preprocessing)
+        )
+    )

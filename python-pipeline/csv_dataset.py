@@ -18,6 +18,7 @@ DATASET_FIELDNAMES = (
     "evaluation",
     "win_chance",
     "mate",
+    "best_move_match",
 )
 
 

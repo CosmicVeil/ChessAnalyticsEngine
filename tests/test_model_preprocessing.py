@@ -132,10 +132,12 @@ class ModelPreprocessingTests(unittest.TestCase):
                 model_directory, metadata["feature_names"]
             )
 
+            # New sidecars always record their cutoff; 0.5 is the plain classifier.
+            expected = {**metadata, "decision_threshold": 0.5}
             self.assertEqual(
-                saved_path.read_text(encoding="utf-8"), json.dumps(metadata)
+                saved_path.read_text(encoding="utf-8"), json.dumps(expected)
             )
-            self.assertEqual(loaded, metadata)
+            self.assertEqual(loaded, expected)
 
     def test_save_rejects_inputs_that_would_create_an_invalid_artifact(self):
         cases = [
@@ -215,6 +217,46 @@ class ModelPreprocessingTests(unittest.TestCase):
                 self.fail(f"loader positional compatibility was lost: {error}")
 
         self.assertEqual(loaded, metadata)
+
+    def test_threshold_adjusted_score_crosses_half_exactly_at_the_threshold(self):
+        scores = module.threshold_adjusted_score([0.89, 0.9, 0.91, 0.99], 0.9)
+        self.assertLess(scores[0], 0.5)
+        self.assertAlmostEqual(scores[1], 0.5)
+        self.assertGreater(scores[2], 0.5)
+        # Order is kept, so ranking metrics such as AUC do not change.
+        self.assertTrue(np.all(np.diff(scores) > 0))
+        # A 0.5 threshold leaves probabilities unchanged.
+        np.testing.assert_allclose(
+            module.threshold_adjusted_score([0.1, 0.7], 0.5), [0.1, 0.7]
+        )
+
+    def test_legacy_sidecar_without_threshold_means_half(self):
+        self.assertEqual(module.xgboost_decision_threshold(valid_metadata()), 0.5)
+
+    def test_set_decision_threshold_rewrites_only_the_cutoff(self):
+        metadata = valid_metadata()
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            model_directory = Path(temporary_directory)
+            path = model_directory / module.XGBOOST_PREPROCESSING_FILENAME
+            path.write_text(json.dumps(metadata), encoding="utf-8")
+
+            module.set_xgboost_decision_threshold(0.97, model_directory)
+
+            loaded = module.load_xgboost_preprocessing(model_directory, ["a", "b"])
+        self.assertEqual(loaded, {**metadata, "decision_threshold": 0.97})
+
+    def test_invalid_decision_thresholds_are_rejected(self):
+        for value in (0.0, 1.0, -0.2, float("nan"), True, "0.9"):
+            metadata = {**valid_metadata(), "decision_threshold": value}
+            with self.subTest(value=value):
+                with tempfile.TemporaryDirectory() as temporary_directory:
+                    model_directory = Path(temporary_directory)
+                    path = model_directory / module.XGBOOST_PREPROCESSING_FILENAME
+                    path.write_text(json.dumps(metadata), encoding="utf-8")
+                    self.assert_artifact_error(
+                        "decision_threshold",
+                        lambda: module.load_xgboost_preprocessing(model_directory),
+                    )
 
     def test_load_rejects_invalid_artifacts_with_contract_field(self):
         artifact_error = getattr(module, "ModelArtifactError", None)

@@ -41,6 +41,7 @@ type FeatureVector struct {
 	Evaluation      int     `json:"evaluation"`
 	WinChance       float64 `json:"win_chance"`
 	Mate            int     `json:"mate"`
+	BestMoveMatch   int     `json:"best_move_match"`
 	Engine          string  `json:"engine,omitempty"`
 }
 
@@ -64,6 +65,7 @@ type Analysis struct {
 	Evaluation    int
 	WinChance     float64
 	Mate          *int
+	BestMoveMatch bool
 }
 
 func NewSafeMap() *SafeMap {
@@ -256,6 +258,10 @@ func main() {
 		blackRating, err := strconv.Atoi(event.BlackRating)
 
 		var mate int = 0
+		var bestMoveMatch int = 0
+		if currAnalysis.BestMoveMatch {
+			bestMoveMatch = 1
+		}
 
 		if currAnalysis.Mate != nil {
 			mate = *currAnalysis.Mate
@@ -269,7 +275,8 @@ func main() {
 			RatingDiff:     multiplier * (whiteRating - blackRating),
 			NumMajorPieces: findNumMajorPieces(game, event.MoveNumber), NumMinorPieces: findNumMinorPieces(game, event.MoveNumber),
 			MaterialSwings: findMaterialSwings(game),
-			CentipawnLoss:  currAnalysis.CentipawnLoss, WinChance: currAnalysis.WinChance, Mate: mate, Evaluation: currAnalysis.Evaluation}
+			CentipawnLoss:  currAnalysis.CentipawnLoss, WinChance: currAnalysis.WinChance, Mate: mate, Evaluation: currAnalysis.Evaluation,
+			BestMoveMatch: bestMoveMatch}
 
 		//fmt.Println(game.Position().Board().Draw())
 		//fmt.Println(currFeatureVector)

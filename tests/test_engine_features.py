@@ -42,12 +42,17 @@ class EngineFeatureRuleTests(unittest.TestCase):
         self.assertAlmostEqual(win(300) + win(-300), 100.0)
         self.assertGreater(win(1000), 97)
 
-    def test_move_features_combine_the_four_columns(self):
+    def test_move_features_combine_the_five_columns(self):
         row = engine_features.move_features(before=40, after=-60, after_mate=None, white_moved=True)
         self.assertEqual(row["centipawn_loss"], 100)
         self.assertEqual(row["evaluation"], -60)
         self.assertEqual(row["mate"], 0)
         self.assertAlmostEqual(row["win_chance"], engine_features.win_chance(-60))
+        self.assertEqual(row["best_move_match"], 0)
+
+    def test_best_move_match_is_stored_as_zero_or_one(self):
+        row = engine_features.move_features(10, 10, None, True, best_move_match=True)
+        self.assertEqual(row["best_move_match"], 1)
 
 
 class DatasetToolTests(unittest.TestCase):
@@ -88,7 +93,13 @@ class DatasetToolTests(unittest.TestCase):
                 dataframe.to_csv(add_engine_features.DATASET, index=False)
                 cache_rows = {
                     "A vs. B #7 Clean": [
-                        {"centipawn_loss": k, "evaluation": 10 * k, "win_chance": 50.0 + k, "mate": 0}
+                        {
+                            "centipawn_loss": k,
+                            "evaluation": 10 * k,
+                            "win_chance": 50.0 + k,
+                            "mate": 0,
+                            "best_move_match": k % 2,
+                        }
                         for k in (1, 2, 3)
                     ],
                 }
@@ -107,12 +118,32 @@ class DatasetToolTests(unittest.TestCase):
                 self.assertEqual(set(merged["GameID"]), {"A vs. B #7 Clean"})
                 self.assertEqual(merged["centipawn_loss"].tolist(), [1, 2, 3])
                 self.assertEqual(merged["evaluation"].tolist(), [10, 20, 30])
+                self.assertEqual(merged["best_move_match"].tolist(), [1, 0, 1])
             finally:
                 (
                     add_engine_features.DATASET,
                     add_engine_features.BACKUP,
                     add_engine_features.CACHE,
                 ) = originals
+
+    def test_cache_lines_missing_a_column_are_analysed_again(self):
+        with tempfile.TemporaryDirectory() as directory:
+            original = add_engine_features.CACHE
+            add_engine_features.CACHE = Path(directory) / "cache.jsonl"
+            try:
+                old = {"centipawn_loss": 1, "evaluation": 2, "win_chance": 50.0, "mate": 0}
+                new = {**old, "best_move_match": 1}
+                add_engine_features.CACHE.write_text(
+                    json.dumps({"game_id": "stale", "moves": [old]}) + "\n"
+                    + json.dumps({"game_id": "redone", "moves": [old]}) + "\n"
+                    + json.dumps({"game_id": "redone", "moves": [new]}) + "\n"
+                )
+                cache = add_engine_features.load_cache()
+                # The stale game is left out so analyse() redoes it, and the
+                # newer line for a redone game wins over its stale one.
+                self.assertEqual(cache, {"redone": [new]})
+            finally:
+                add_engine_features.CACHE = original
 
 
 if __name__ == "__main__":

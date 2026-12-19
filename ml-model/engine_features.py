@@ -1,6 +1,6 @@
 """Stockfish evaluation features, defined once for the dataset tool.
 
-The Go feature extractor computes the same four values live, so these
+The Go feature extractor computes the same five values live, so these
 definitions must stay in step with ``go-backend/engine.go``:
 
 * ``evaluation``: the position's score after the move, in centipawns from
@@ -13,6 +13,11 @@ definitions must stay in step with ``go-backend/engine.go``:
   evaluation with Lichess's logistic curve.
 * ``mate``: moves to a forced mate from White's side (negative when Black
   mates), or 0 when the engine sees none.
+* ``best_move_match``: 1 when the played move is the engine's best move from
+  the search of the position before it, else 0. That search already runs to
+  score the position, so this costs no extra engine time. How often a player
+  matches the engine's first choice is the classic engine-assistance signal;
+  centipawn loss alone misses it because many moves lose almost nothing.
 """
 
 import math
@@ -46,11 +51,18 @@ def centipawn_loss(before: int, after: int, white_moved: bool) -> int:
     return max(0, loss)
 
 
-def move_features(before: int, after: int, after_mate: int | None, white_moved: bool) -> dict:
-    """The four engine columns for one move, given clamped evaluations."""
+def move_features(
+    before: int,
+    after: int,
+    after_mate: int | None,
+    white_moved: bool,
+    best_move_match: bool = False,
+) -> dict:
+    """The five engine columns for one move, given clamped evaluations."""
     return {
         "centipawn_loss": centipawn_loss(before, after, white_moved),
         "evaluation": after,
         "win_chance": win_chance(after),
         "mate": int(after_mate or 0),
+        "best_move_match": int(bool(best_move_match)),
     }

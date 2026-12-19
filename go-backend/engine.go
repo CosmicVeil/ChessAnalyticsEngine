@@ -1,6 +1,6 @@
 package main
 
-// Local Stockfish analysis for the four engine features.
+// Local Stockfish analysis for the five engine features.
 //
 // These rules must match ml-model/engine_features.py, which filled the same
 // columns in the training data:
@@ -8,7 +8,9 @@ package main
 //   - a forced mate counts as the clamp value;
 //   - a checkmated position is scored directly (the side to move has lost),
 //     and a stalemate is 0, because terminal positions have no search score;
-//   - every search uses a fixed node budget so results do not depend on speed.
+//   - every search uses a fixed node budget so results do not depend on speed;
+//   - best_move_match is 1 when the played move is the best move of the search
+//     that scored the position before it, so it needs no extra search.
 
 import (
 	"errors"
@@ -28,8 +30,9 @@ const (
 
 // positionScore is one position's evaluation from White's side.
 type positionScore struct {
-	Centipawns int // clamped to +/-evaluationClamp
-	Mate       int // moves to mate from White's side, 0 when none
+	Centipawns int    // clamped to +/-evaluationClamp
+	Mate       int    // moves to mate from White's side, 0 when none
+	BestMove   string // engine's best move in UCI notation, "" when none
 }
 
 type positionEvaluator interface {
@@ -77,8 +80,12 @@ func (s *stockfishEvaluator) Evaluate(position *chess.Position) (positionScore, 
 	if err != nil {
 		return positionScore{}, err
 	}
-	score := s.engine.SearchResults().Info.Score
-	return whiteScore(score.CP, score.Mate, position.Turn() == chess.White), nil
+	results := s.engine.SearchResults()
+	score := whiteScore(results.Info.Score.CP, results.Info.Score.Mate, position.Turn() == chess.White)
+	if results.BestMove != nil {
+		score.BestMove = results.BestMove.String()
+	}
+	return score, nil
 }
 
 func (s *stockfishEvaluator) Close() error {
@@ -146,5 +153,6 @@ func analyzeLastMove(evaluator positionEvaluator, game *chess.Game) (Analysis, e
 		Evaluation:    after.Centipawns,
 		WinChance:     winChance(after.Centipawns),
 		Mate:          &mate,
+		BestMoveMatch: before.BestMove != "" && before.BestMove == last.Move.String(),
 	}, nil
 }

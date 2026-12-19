@@ -7,7 +7,8 @@ The dataset's game IDs encode where each game came from:
 
 Every position is analysed once with a fixed node budget. Results go to a
 JSON-lines cache, one line per game, so an interrupted run resumes where it
-stopped. The final step backs up the original CSV and writes the filled one.
+stopped. Cached games that predate a column in ``ENGINE_COLUMNS`` are analysed
+again; the newer line is appended and wins. The final step backs up the original CSV and writes the filled one.
 
 Usage (from ml-model/):
     ../.venv/bin/python add_engine_features.py            # analyse + merge
@@ -42,7 +43,7 @@ DATASET = Path(__file__).with_name("chess_dataset.csv")
 BACKUP = Path(__file__).with_name("chess_dataset_without_engine.csv")
 CACHE = Path(__file__).with_name("engine_features_cache.jsonl")
 SOURCES = {"Clean": ROOT / "data" / "sample.pgn", "Cheating": ROOT / "data" / "AI_sample.pgn"}
-ENGINE_COLUMNS = ["centipawn_loss", "evaluation", "win_chance", "mate"]
+ENGINE_COLUMNS = ["centipawn_loss", "evaluation", "win_chance", "mate", "best_move_match"]
 GAME_ID_PATTERN = re.compile(r"#(\d+) (Clean|Cheating)$")
 
 _engine = None
@@ -54,26 +55,31 @@ def _start_engine(stockfish_path: str) -> None:
     _engine.configure({"Threads": 1, "Hash": 16})
 
 
-def _evaluate(board: chess.Board) -> tuple[int, int | None]:
+def _evaluate(board: chess.Board) -> tuple[int, int | None, str | None]:
+    """Clamped White-side score, mate distance, and the engine's best move (UCI)."""
     if board.is_checkmate():
-        return checkmate_evaluation(board.turn == chess.WHITE), 0
-    score = _engine.analyse(board, chess.engine.Limit(nodes=ANALYSIS_NODES))["score"].white()
+        return checkmate_evaluation(board.turn == chess.WHITE), 0, None
+    if board.is_stalemate():
+        return 0, None, None
+    info = _engine.analyse(board, chess.engine.Limit(nodes=ANALYSIS_NODES))
+    score = info["score"].white()
     mate = score.mate()
-    return clamp_centipawns(score.score(), mate), mate
+    best = info["pv"][0].uci() if info.get("pv") else None
+    return clamp_centipawns(score.score(), mate), mate, best
 
 
 def analyse_game(job: tuple[str, list[str]]) -> tuple[str, list[dict]]:
     """Return the engine columns for every move of one game (UCI move list)."""
     game_id, moves = job
     board = chess.Board()
-    before, _ = _evaluate(board)
+    before, _, best = _evaluate(board)
     rows = []
     for uci in moves:
         white_moved = board.turn == chess.WHITE
         board.push_uci(uci)
-        after, mate = _evaluate(board)
-        rows.append(move_features(before, after, mate, white_moved))
-        before = after
+        after, mate, next_best = _evaluate(board)
+        rows.append(move_features(before, after, mate, white_moved, uci == best))
+        before, best = after, next_best
     return game_id, rows
 
 
@@ -124,7 +130,10 @@ def load_cache() -> dict[str, list[dict]]:
             for line in handle:
                 if line.strip():
                     record = json.loads(line)
-                    results[record["game_id"]] = record["moves"]
+                    moves = record["moves"]
+                    # Lines written before a column existed must be redone.
+                    if all(column in row for row in moves for column in ENGINE_COLUMNS):
+                        results[record["game_id"]] = moves
     return results
 
 

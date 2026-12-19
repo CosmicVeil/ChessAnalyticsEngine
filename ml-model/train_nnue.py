@@ -18,7 +18,7 @@ import pandas as pd
 import torch
 import torch.nn as nn
 
-from model_artifacts import model_artifact_path, save_feature_schema
+from model_artifacts import model_artifact_path, save_feature_schema, save_oof_scores
 from nnue_model import (
     NNUE_MODEL_FILENAME,
     NNUEEnsemble,
@@ -35,15 +35,19 @@ from training_data import (
 
 @dataclass(frozen=True)
 class NNUETrainingConfig:
-    seeds: int = 5
+    # Heavier regularisation (dropout 0.5, weight decay 0.05, 8 seeds) cut the
+    # confident false positives: out-of-fold recall at a 0.1% false positive
+    # rate rose from 49% to 62%; a larger network (24 buckets, 512 wide) fell
+    # to 33%. That tail, not plain accuracy, is what the consensus cutoff uses.
+    seeds: int = 8
     bucket_count: int = 16
     # Lag 2 pairs each move with the same player's previous move.
     transition_lag: int = 2
     accumulator_size: int = 256
     hidden_size: int = 32
-    dropout: float = 0.3
+    dropout: float = 0.5
     learning_rate: float = 1e-3
-    weight_decay: float = 1e-2
+    weight_decay: float = 5e-2
     batch_size: int = 256
     max_epochs: int = 200
     patience: int = 20
@@ -230,6 +234,7 @@ def fit_nnue(
 
     # Stage 1: out-of-fold scores and best epochs from K cross-fitted ensembles.
     validation_scores, validation_labels, best_epochs = [], [], []
+    validation_games = []
     for fold_number, validation_index in enumerate(folds):
         fit_index = np.concatenate(
             [fold for position, fold in enumerate(folds) if position != fold_number]
@@ -250,6 +255,7 @@ def fit_nnue(
             )
         )
         validation_labels.append(validation_inputs[2].numpy())
+        validation_games.append(validation_index)
         log(f"  stage 1 fold {fold_number + 1}/{len(folds)} done")
     validation_scores = np.concatenate(validation_scores)
     validation_labels = np.concatenate(validation_labels)
@@ -281,6 +287,10 @@ def fit_nnue(
         "threshold": float(threshold),
         "refit_epochs": refit_epochs,
         "validation": classification_metrics(validation_scores, validation_labels, threshold),
+        # Out-of-fold scores before any cutoff, one per training game, so a
+        # consensus cutoff can be chosen without touching test games.
+        "oof_index": np.concatenate(validation_games),
+        "oof_scores": validation_scores,
     }
 
 
@@ -328,8 +338,14 @@ def main() -> None:
         ),
         nnue_path,
     )
+    oof_index = info["oof_index"]
+    oof_path = save_oof_scores(
+        "nnue", data.game_ids[oof_index], data.labels[oof_index], info["oof_scores"]
+    )
     print(f"Saved NNUE model to {nnue_path}")
+    print(f"Saved out-of-fold scores to {oof_path}")
     print(f"False Positive rate: {test_metrics['false_positive_rate']}")
+    print("Run calibrate_consensus.py to set the consensus decision cutoffs.")
 
 
 if __name__ == "__main__":

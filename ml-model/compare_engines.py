@@ -22,24 +22,22 @@ import pandas as pd
 from sklearn.model_selection import GroupKFold
 
 from model_artifacts import MODELS_DIRECTORY, load_feature_schema
-from model_preprocessing import load_xgboost_preprocessing, prepare_min_max_splits
+from model_preprocessing import (
+    load_xgboost_preprocessing,
+    prepare_min_max_splits,
+    threshold_adjusted_score,
+    xgboost_decision_threshold,
+)
 
 
 DATASET_PATH = Path(__file__).with_name("chess_dataset.csv")
 
 
 def xgboost_classifier():
-    from xgboost import XGBClassifier
+    # The trainer's own settings, so the comparison is like for like.
+    from train_xgboost import xgboost_classifier as classifier
 
-    # Kept identical to train_xgboost.py so the comparison is like for like.
-    return XGBClassifier(
-        n_estimators=5000,
-        max_depth=12,
-        subsample=0.8,
-        colsample_bytree=0.8,
-        learning_rate=0.01,
-        objective="binary:logistic",
-    )
+    return classifier()
 
 
 def _saved_xgboost_scores(features: np.ndarray) -> np.ndarray:
@@ -51,7 +49,11 @@ def _saved_xgboost_scores(features: np.ndarray) -> np.ndarray:
     transformed = (features - np.asarray(preprocessing["minimum"])) / np.asarray(
         preprocessing["range"]
     )
-    return model.predict_proba(transformed.astype("float32"))[:, 1]
+    probabilities = model.predict_proba(transformed.astype("float32"))[:, 1]
+    # Same folded cutoff as the live worker, so 0.5 is the decision line.
+    return threshold_adjusted_score(
+        probabilities, xgboost_decision_threshold(preprocessing)
+    )
 
 
 def _fold_xgboost_scores(features, labels, train_index, test_index) -> np.ndarray:
