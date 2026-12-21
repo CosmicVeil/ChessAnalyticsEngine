@@ -72,13 +72,15 @@
         const modelDetail = disclosure.querySelector(".model-detail");
         check(Boolean(modelDetail), "model detail block missing");
         if (modelDetail) {
-          check(modelDetail.getClientRects().length === 0, "closed details expose percentages");
+          // Chrome now hides closed <details> content with content-visibility on
+          // ::details-content, which still lays out client rects; ask about rendering instead.
+          check(!modelDetail.checkVisibility(), "closed details expose percentages");
         }
         disclosure.querySelector("summary")?.click();
         await new Promise(requestAnimationFrame);
         check(disclosure.open, "summary click did not open details");
         if (modelDetail) {
-          check(modelDetail.getClientRects().length > 0, "opened details hide percentages");
+          check(modelDetail.checkVisibility(), "opened details hide percentages");
         }
       }
 

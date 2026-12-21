@@ -11,6 +11,8 @@
         <button type="button" role="tab" aria-selected="true" data-mode-button="file">Upload PGN</button>
       </div>
       <form data-analysis-form>
+        <input type="hidden" name="csrf_token" value="test-csrf">
+        <input type="radio" name="engine" value="xgboost" checked>
         <section data-mode-panel="file">
           <label data-drop-zone>
             <input type="file" name="pgn_file" accept=".pgn,application/x-chess-pgn,text/plain">
@@ -133,7 +135,11 @@
       for (let index = 0; index < 20 && form.classList.contains("is-submitting"); index += 1) {
         await new Promise(requestAnimationFrame);
       }
-      check(requests.some(({ options }) => options.method === "POST"), "dropped PGN was not submitted");
+      const post = requests.find(({ options }) => options.method === "POST");
+      check(Boolean(post), "dropped PGN was not submitted");
+      check(post?.options.body.get("pgn_file")?.name === "dropped.pgn", "submission did not carry the dropped PGN");
+      check(post?.options.body.get("engine") === "xgboost", "submission did not carry the chosen engine");
+      check(post?.options.body.get("csrf_token") === "test-csrf", "submission did not carry the CSRF token");
       check(!form.classList.contains("is-submitting"), "successful submission left the form busy");
       check(!form.querySelector("button[type=submit]").disabled, "successful submission left the button disabled");
       check(document.querySelector("[data-live-results]").dataset.jobId === jobId, "successful submission did not mount the returned job");
