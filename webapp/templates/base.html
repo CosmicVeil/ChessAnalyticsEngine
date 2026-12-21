@@ -25,12 +25,13 @@
     <nav aria-label="Primary navigation">
       <a href="{{ url_for('pages.landing') }}"{% if request.endpoint == 'pages.landing' %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="m4 11 8-7 8 7v9H4zM9 20v-6h6v6"/></svg>Overview</a>
       <a href="{{ url_for('pages.evaluation') }}"{% if request.endpoint == 'pages.evaluation' %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M5 19V9m7 10V4m7 15v-7M3 19h18"/></svg>Model evaluation</a>
+      <a href="{{ url_for('pages.system') }}"{% if request.endpoint == 'pages.system' %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>How it works</a>
       {% if g.current_user %}
       <a href="{{ url_for('pages.analyze') }}"{% if request.endpoint in ('pages.analyze', 'pages.analysis') %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/></svg>New analysis</a>
       <a href="{{ url_for('pages.profile') }}"{% if request.endpoint == 'pages.profile' %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-5 4-7 8-7s7 2 8 7"/></svg>Profile</a>
       {% endif %}
     </nav>
-    <div class="sidebar-note"><strong>Uploads stay private</strong><p>Account creation is required before PGN upload or paste becomes available.</p></div>
+    {% if not g.current_user %}<div class="sidebar-note"><strong>Uploads stay private</strong><p>Create an account to upload or paste PGN games.</p></div>{% endif %}
     <button class="theme-toggle" type="button" data-theme-toggle aria-pressed="false">
       <svg class="theme-icon sun" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v2.5M12 19.5V22M2 12h2.5M19.5 12H22M4.9 4.9l1.8 1.8M17.3 17.3l1.8 1.8M19.1 4.9l-1.8 1.8M6.7 17.3l-1.8 1.8"/></svg>
       <svg class="theme-icon moon" aria-hidden="true" viewBox="0 0 24 24"><path d="M20 15.5A8 8 0 0 1 8.5 4 8 8 0 1 0 20 15.5Z"/></svg>

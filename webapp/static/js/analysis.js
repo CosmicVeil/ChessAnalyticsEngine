@@ -99,6 +99,17 @@ export function mountLiveAnalysis(root, jobId) {
   let latestJobStatus = "queued";
   let closed = false;
 
+  // The upload page mounts each new job into the same root, and `cards` only
+  // tracks this job, so clear every trace of the previous batch up front.
+  ledger.replaceChildren();
+  ledger.setAttribute("aria-busy", "true");
+  empty.hidden = false;
+  loadMore.hidden = true;
+  filters.reset();
+  filterStatus.textContent = "";
+  root.querySelectorAll("[data-count-key]").forEach((target) => { target.textContent = "0"; });
+  root.querySelector("[data-progress]").style.transform = "scaleX(0)";
+
   function renderJobConnection(status = latestJobStatus) {
     const state = jobConnectionState(status);
     connection.classList.toggle("is-offline", state.failed);
@@ -258,6 +269,8 @@ export function mountLiveAnalysis(root, jobId) {
     if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || from === to) { target.textContent = to; return; }
     const start = performance.now();
     const tick = (now) => {
+      // A remount shares these counters; a closed controller must not keep writing.
+      if (closed) return;
       const progress = Math.min(1, (now - start) / 350);
       target.textContent = Math.round(from + (to - from) * progress);
       if (progress < 1) requestAnimationFrame(tick);
@@ -309,7 +322,7 @@ export function buildCard(game, existing, engine = "xgboost") {
   players.append(element("div", "game-meta", [game.opening, game.result, game.played_at?.slice(0, 10)].filter(Boolean).join(" · ") || "Headers unavailable"));
   identity.append(players);
   card.append(identity);
-  card.append(verdictCell("pytorch", "PyTorch", game.scores?.pytorch));
+  card.append(verdictCell("pytorch", "MLP baseline", game.scores?.pytorch));
   const engineName = engine === "nnue" ? "NNUE" : engine === "consensus" ? "NNUE + XGBoost" : "XGBoost";
   card.append(verdictCell("xgb", engineName, game.scores?.xgboost));
 
@@ -326,7 +339,7 @@ export function buildCard(game, existing, engine = "xgboost") {
   }
   if (game.scores) {
     body.append(
-      modelDetail("PyTorch", game.scores.pytorch),
+      modelDetail("MLP baseline", game.scores.pytorch),
       modelDetail(engineName, game.scores.xgboost),
       element("p", "game-detail-note", game.scores.agreement ? "Models agree." : "Models disagree."),
       element("p", "game-detail-note score-caveat", "These percentages are uncalibrated model scores, not measured accuracy, proof, or a calibrated probability that cheating occurred."),
@@ -343,14 +356,14 @@ export function buildCard(game, existing, engine = "xgboost") {
 function playerLine(player) {
   const line = element("div", "player-line");
   line.append(element("span", "", player.name || "Unknown player"));
-  line.append(element("small", "", player.elo ?? "—"));
+  line.append(element("small", "", player.elo ?? "?"));
   return line;
 }
 
 function verdictCell(kind, modelName, score) {
   const cell = element("div", `model-verdict ${kind}`);
   const verdict = score
-    ? (score.prediction ? "Says cheating" : "No cheating signal")
+    ? (score.prediction ? "Signal detected" : "No signal")
     : "Waiting";
   cell.setAttribute("aria-label", `${modelName}: ${verdict}`);
   cell.append(element("strong", score?.prediction ? "positive" : "", verdict));
@@ -366,8 +379,8 @@ function modelDetail(modelName, score) {
       "p",
       "",
       score.prediction
-        ? "This score is at or above the 50% decision threshold. The model says cheating."
-        : "This score is below the 50% decision threshold. The model produced no cheating signal.",
+        ? "This score is at or above the 50% decision threshold, so the model flagged a signal."
+        : "This score is below the 50% decision threshold, so the model flagged no signal.",
     ),
   );
   return detail;

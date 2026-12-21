@@ -67,6 +67,8 @@ const revealObserver = new IntersectionObserver((entries) => {
     }
   }
 }, { threshold: 0.14 });
+// Content stays visible unless this script runs: the CSS hide state is scoped to .js-reveal.
+document.documentElement.classList.add("js-reveal");
 document.querySelectorAll(".reveal").forEach((node) => revealObserver.observe(node));
 
 const depthLayers = [...document.querySelectorAll("[data-depth]")];

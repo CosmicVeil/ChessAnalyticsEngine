@@ -63,7 +63,7 @@ class FrontendPageTests(unittest.TestCase):
         analysis = self.client.get(f"/analyses/{job.id}")
         self.assertEqual(analysis.status_code, 200)
         self.assertIn(b"Connecting to live analysis", analysis.data)
-        self.assertIn(b"PyTorch verdict", analysis.data)
+        self.assertIn(b"MLP baseline verdict", analysis.data)
         self.assertIn(b"Selected-engine verdict", analysis.data)
 
     def test_evaluation_uses_repository_metrics_and_labels_saved_data(self):

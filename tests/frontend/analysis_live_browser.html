@@ -59,7 +59,23 @@
       let nextGamesResponse = "initial-error";
       let resolveRace;
       window.matchMedia = () => ({ matches: true });
+      const secondJob = {
+        id: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+        source_name: "second-upload.pgn",
+        status: "live",
+        counts: { total: 1, queued: 1, analyzing: 0, completed: 0, failed: 0 },
+      };
+      const secondJobGame = game("second-job-game", 1, "Second upload");
       window.fetch = async (url) => {
+        if (String(url).includes(secondJob.id)) {
+          const body = String(url).includes("/games?")
+            ? { items: [secondJobGame], next_cursor: null, has_more: false }
+            : { job: secondJob, event_cursor: 0 };
+          return new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
         if (!String(url).includes("/games?")) {
           return new Response(JSON.stringify({ job, event_cursor: 12 }), {
             status: 200,
@@ -107,7 +123,7 @@
         }
       };
 
-      await import("../../webapp/static/js/analysis.js?browser-test=6");
+      const analysis = await import("../../webapp/static/js/analysis.js?browser-test=6");
       const root = document.querySelector("[data-job-id]");
       const filters = root.querySelector("[data-filters]");
       const ledger = root.querySelector("[data-game-ledger]");
@@ -159,6 +175,27 @@
       check(ledger.textContent.includes("Original"), "successful reset removed a fetched card");
       check(ledger.textContent.includes("Live arrival"), "successful reset removed an SSE card received during the request");
       check(!ledger.textContent.includes("Stale"), "successful reset retained a stale unfetched card");
+
+      // A second upload reuses the same live root: nothing from the first batch may remain.
+      root.querySelector("[data-load-more]").hidden = false;
+      // Start a counter animation for the first job, then remount mid-animation.
+      window.matchMedia = () => ({ matches: false });
+      sources[0].emit("job.updated", { job: { ...job, counts: { ...job.counts, completed: 40 } } });
+      analysis.mountLiveAnalysis(root, secondJob.id);
+      check(ledger.children.length === 0, "second upload kept the first batch's cards while loading");
+      check(root.querySelector("[data-load-more]").hidden, "second upload kept the first batch's load-more button");
+      check(filters.elements.score_min.value === "", "second upload kept the first batch's score filter");
+      let highestCompleted = 0;
+      for (let frame = 0; frame < 30; frame += 1) {
+        await new Promise(requestAnimationFrame);
+        highestCompleted = Math.max(highestCompleted, Number(root.querySelector('[data-count-key="completed"]').textContent));
+      }
+      check(highestCompleted === 0, "first job's counter animation kept writing after the second upload mounted");
+      window.matchMedia = () => ({ matches: true });
+      await waitFor(() => ledger.textContent.includes("Second upload"));
+      check(ledger.children.length === 1, "second upload mixed games from the first batch into its ledger");
+      check(ledger.textContent.includes("Second upload"), "second upload did not render its own game");
+      check(!ledger.textContent.includes("Original"), "second upload still shows a first-batch game");
 
       document.querySelector("#report").textContent = failures.join("\n") || "PASS";
       document.documentElement.dataset.testStatus = failures.length ? "failed" : "passed";

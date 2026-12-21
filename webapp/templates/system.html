@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}Information — Chess Analytics Engine{% endblock %}
+{% block title %}Information · Chess Analytics Engine{% endblock %}
 {% block page %}system{% endblock %}
 {% block content %}
 <div class="information-page">
@@ -7,7 +7,7 @@
     <div class="info-overview-copy">
       <p class="eyebrow">Information / how it works</p>
       <h1 id="about-title" aria-label="About Chess Analytics Engine">About <em>Chess Analytics Engine</em></h1>
-      <p>Chess Analytics Engine turns complete PGN game collections into game-level signals. It extracts board features, scores them with isolated PyTorch and XGBoost workers, and streams durable updates back to the browser.</p>
+      <p>Chess Analytics Engine turns complete PGN game collections into game-level signals. It extracts board features, scores them with isolated model workers (an MLP baseline plus your choice of NNUE, XGBoost, or both), and streams durable updates back to the browser.</p>
     </div>
     <img class="piece info-bishop" src="{{ url_for('static', filename='assets/bishop.png') }}" alt="" data-depth="-0.025">
   </section>
@@ -62,7 +62,7 @@
           <p class="info-step">04 / Source</p>
           <h2>Open implementation</h2>
           <p>Inspect the application, workers, model adapters, and deployment notes in the public repository.</p>
-          <a class="button button-primary" href="https://github.com/CosmicVeil/ChessAnalyticsEngine" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
+          <a class="button primary" href="https://github.com/CosmicVeil/ChessAnalyticsEngine" target="_blank" rel="noreferrer">View on GitHub <span aria-hidden="true">↗</span></a>
           <p class="info-url">https://github.com/CosmicVeil/ChessAnalyticsEngine</p>
         </div>
       </article>
@@ -84,7 +84,7 @@
             <div class="mini-upload-mark" aria-hidden="true">↑</div>
             <strong>Upload PGN</strong>
             <p>Drop a PGN file or choose from disk</p>
-            <small>Preview only — no file selected</small>
+            <small>Preview only: no file selected</small>
           </figure>
 
           <figure class="info-preview preview-game" data-info-preview style="--preview-tilt: -1.2deg">
@@ -105,7 +105,7 @@
               <div><b>Game</b><b>Models</b><b>State</b></div>
               <div><span>01</span><span>agree</span><em>completed</em></div>
               <div><span>02</span><span>pending</span><em class="processing">analyzing</em></div>
-              <div><span>03</span><span>—</span><em class="queued">queued</em></div>
+              <div><span>03</span><span>waiting</span><em class="queued">queued</em></div>
             </div>
           </figure>
 

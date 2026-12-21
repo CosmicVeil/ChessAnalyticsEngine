@@ -60,8 +60,8 @@
       const card = buildCard(game);
       fixture.append(card);
 
-      check(card.querySelector(".model-verdict.pytorch")?.textContent === "Says cheating", "positive verdict missing");
-      check(card.querySelector(".model-verdict.xgb")?.textContent === "No cheating signal", "negative verdict missing");
+      check(card.querySelector(".model-verdict.pytorch")?.textContent === "Signal detected", "positive verdict missing");
+      check(card.querySelector(".model-verdict.xgb")?.textContent === "No signal", "negative verdict missing");
       check(!card.querySelector(".model-verdict")?.textContent.includes("%"), "collapsed row exposes percentages");
       const disclosure = card.querySelector("details.game-detail");
       check(Boolean(disclosure), "native disclosure missing");
@@ -89,7 +89,7 @@
       check(updated.textContent.includes("50% decision threshold"), "threshold meaning missing");
       check(updated.textContent.includes("uncalibrated model scores"), "score caveat missing");
       check(
-        updated.textContent.includes("The model produced no cheating signal."),
+        updated.textContent.includes("so the model flagged no signal."),
         "negative threshold explanation missing",
       );
       check(!updated.textContent.includes("Doesn't say cheating"), "old negative copy remains");
