@@ -120,6 +120,8 @@ export function mountLiveAnalysis(root, jobId) {
   function updateJob(job) {
     latestJobStatus = job.status;
     root.dataset.engine = job.engine || "xgboost";
+    const engineHeading = root.querySelector("[data-engine-heading]");
+    if (engineHeading) engineHeading.textContent = `${engineLabel(root.dataset.engine)} verdict`;
     root.querySelector("[data-source-name]").textContent = job.source_name;
     for (const [key, value] of Object.entries(job.counts)) {
       const target = root.querySelector(`[data-count-key="${key}"]`);
@@ -305,6 +307,11 @@ async function apiErrorMessage(response, fallback) {
 const root = document.querySelector("[data-job-id]");
 if (root?.dataset.jobId) mountLiveAnalysis(root, root.dataset.jobId);
 
+// Display names match the model choice on the upload form.
+export function engineLabel(engine) {
+  return engine === "nnue" ? "NNUE" : engine === "consensus" ? "NNUE + XGBoost" : "XGBoost";
+}
+
 export function buildCard(game, existing, engine = "xgboost") {
   const detailWasOpen = existing?.querySelector("details.game-detail")?.open ?? false;
   const card = existing || element("article", "game-card is-new");
@@ -323,7 +330,7 @@ export function buildCard(game, existing, engine = "xgboost") {
   identity.append(players);
   card.append(identity);
   card.append(verdictCell("pytorch", "MLP baseline", game.scores?.pytorch));
-  const engineName = engine === "nnue" ? "NNUE" : engine === "consensus" ? "NNUE + XGBoost" : "XGBoost";
+  const engineName = engineLabel(engine);
   card.append(verdictCell("xgb", engineName, game.scores?.xgboost));
 
   const state = element("div", "game-state");
@@ -356,7 +363,8 @@ export function buildCard(game, existing, engine = "xgboost") {
 function playerLine(player) {
   const line = element("div", "player-line");
   line.append(element("span", "", player.name || "Unknown player"));
-  line.append(element("small", "", player.elo ?? "?"));
+  // PGNs often omit WhiteElo/BlackElo; show nothing rather than a placeholder.
+  if (player.elo != null) line.append(element("small", "", String(player.elo)));
   return line;
 }
 
@@ -366,6 +374,7 @@ function verdictCell(kind, modelName, score) {
     ? (score.prediction ? "Signal detected" : "No signal")
     : "Waiting";
   cell.setAttribute("aria-label", `${modelName}: ${verdict}`);
+  cell.dataset.model = modelName;
   cell.append(element("strong", score?.prediction ? "positive" : "", verdict));
   return cell;
 }

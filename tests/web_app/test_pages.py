@@ -64,7 +64,9 @@ class FrontendPageTests(unittest.TestCase):
         self.assertEqual(analysis.status_code, 200)
         self.assertIn(b"Connecting to live analysis", analysis.data)
         self.assertIn(b"MLP baseline verdict", analysis.data)
-        self.assertIn(b"Selected-engine verdict", analysis.data)
+        # The engine column is named after the job's model, not a generic label.
+        self.assertIn(b"<span data-engine-heading>NNUE verdict</span>", analysis.data)
+        self.assertNotIn(b"Selected-engine", analysis.data)
 
     def test_evaluation_uses_repository_metrics_and_labels_saved_data(self):
         page = self.client.get("/evaluation").data

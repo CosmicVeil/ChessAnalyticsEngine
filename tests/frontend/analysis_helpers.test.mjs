@@ -75,3 +75,9 @@ test("terminal status starts the snapshot but does not open a stream", async () 
 
   assert.deepEqual(calls, ["games"]);
 });
+
+test("engine labels match the upload form's model names", () => {
+  assert.equal(analysis.engineLabel("nnue"), "NNUE");
+  assert.equal(analysis.engineLabel("xgboost"), "XGBoost");
+  assert.equal(analysis.engineLabel("consensus"), "NNUE + XGBoost");
+});

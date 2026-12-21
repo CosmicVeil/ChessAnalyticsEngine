@@ -94,6 +94,13 @@
       );
       check(!updated.textContent.includes("Doesn't say cheating"), "old negative copy remains");
 
+      const unrated = buildCard({ ...game, id: "game-2", white: { name: "Ada", elo: null } }, undefined, "nnue");
+      const [unratedWhite, ratedBlack] = unrated.querySelectorAll(".player-line");
+      check(!unratedWhite?.textContent.includes("?"), "missing Elo shows a placeholder");
+      check(unratedWhite?.querySelector("small") === null, "missing Elo renders an empty rating");
+      check(ratedBlack?.querySelector("small")?.textContent === "1790", "present Elo is not shown");
+      check(unrated.querySelector(".model-verdict.xgb")?.dataset.model === "NNUE", "verdict does not name the chosen engine");
+
       document.querySelector("#report").textContent = failures.join("\n") || "PASS";
       document.documentElement.dataset.testStatus = failures.length ? "failed" : "passed";
     </script>

@@ -199,11 +199,7 @@ html[data-theme="light"] .info-preview { box-shadow: 0 14px 34px rgba(17,21,28,.
   .game-id { grid-column: 1 / -1; }
   /* Column headers are hidden here, so each verdict names its model. */
   .model-verdict::before { display: block; margin-bottom: 2px; color: var(--dim); font-size: 12px; }
-  .model-verdict.pytorch::before { content: "MLP baseline"; }
-  .model-verdict.xgb::before { content: "Selected-engine"; }
-  [data-engine="nnue"] .model-verdict.xgb::before { content: "NNUE"; }
-  [data-engine="xgboost"] .model-verdict.xgb::before { content: "XGBoost"; }
-  [data-engine="consensus"] .model-verdict.xgb::before { content: "NNUE + XGBoost"; }
+  .model-verdict::before { content: attr(data-model); }
   .game-detail-body { grid-template-columns: 1fr; }
   .game-detail, .game-detail[open] { grid-column: 1 / -1; grid-row: auto; justify-self: stretch; }
   .game-detail[open] > .detail-toggle { margin-left: 0; }
