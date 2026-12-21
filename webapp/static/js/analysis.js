@@ -95,6 +95,10 @@ export function mountLiveAnalysis(root, jobId) {
   const cards = new Map();
   const loadArbiter = createLoadArbiter();
   let nextCursor = null;
+  // Set while the current load is in flight so scrolling can't start a second
+  // page fetch that would supersede (and discard) the one already running.
+  let loadInFlight = false;
+  let sentinelVisible = false;
   let eventSource;
   let latestJobStatus = "queued";
   let closed = false;
@@ -183,6 +187,7 @@ export function mountLiveAnalysis(root, jobId) {
       }
       return false;
     }
+    loadInFlight = true;
     ledger.setAttribute("aria-busy", "true");
     filterStatus.textContent = "";
     const params = new URLSearchParams(filterValues);
@@ -212,9 +217,14 @@ export function mountLiveAnalysis(root, jobId) {
       ledger.setAttribute("aria-busy", "false");
       filterStatus.textContent = "";
       empty.hidden = cards.size > 0;
+      loadInFlight = false;
+      // The observer only fires on visibility changes, so if the sentinel is
+      // still on screen after this page landed, keep filling the view.
+      if (page.has_more && sentinelVisible) void loadGames();
       return true;
     } catch (error) {
       if (!closed && loadArbiter.isCurrent(load)) {
+        loadInFlight = false;
         ledger.setAttribute("aria-busy", "false");
         filterStatus.textContent = error.message;
       }
@@ -225,14 +235,21 @@ export function mountLiveAnalysis(root, jobId) {
   const handleFilterChange = () => { void loadGames(true); };
   const handleFilterInput = () => {
     loadArbiter.invalidate();
+    loadInFlight = false;
     ledger.setAttribute("aria-busy", "false");
     filterStatus.textContent = validateScoreRange(new FormData(filters)) || "";
   };
-  const handleLoadMore = () => { void loadGames(); };
+  // Infinite scroll: fetch the next page as the end of the ledger nears the viewport.
+  const scrollObserver = typeof IntersectionObserver === "function"
+    ? new IntersectionObserver((entries) => {
+      sentinelVisible = entries.some((entry) => entry.isIntersecting);
+      if (sentinelVisible && !loadMore.hidden && !loadInFlight && !closed) void loadGames();
+    }, { rootMargin: "600px 0px" })
+    : null;
 
   filters.addEventListener("change", handleFilterChange);
   filters.addEventListener("input", handleFilterInput);
-  loadMore.addEventListener("click", handleLoadMore);
+  scrollObserver?.observe(loadMore);
 
   loadStatus().then((eventCursor) => {
     if (closed) return;
@@ -287,7 +304,7 @@ export function mountLiveAnalysis(root, jobId) {
       eventSource?.close();
       filters.removeEventListener("change", handleFilterChange);
       filters.removeEventListener("input", handleFilterInput);
-      loadMore.removeEventListener("click", handleLoadMore);
+      scrollObserver?.disconnect();
       if (mountedControllers.get(root) === controller) mountedControllers.delete(root);
     },
   };
