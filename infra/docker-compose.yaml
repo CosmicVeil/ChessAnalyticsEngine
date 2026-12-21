@@ -63,6 +63,30 @@ services:
       - 18082:18082
       - 19092:19092
       - 19644:9644
+  # Creates every topic the pipeline uses, then exits. Consumers crash on a
+  # topic that does not exist yet, and auto-creation only happens when a
+  # producer first writes, so a fresh broker would never get them.
+  # --if-not-exists makes it safe to run on every start.
+  kafka-topics:
+    image: docker.redpanda.com/redpandadata/redpanda:v26.1.12
+    restart: "no"
+    entrypoint: ["rpk"]
+    command:
+      - topic
+      - create
+      - --if-not-exists
+      - -X
+      - brokers=redpanda-0:9092
+      - chess-moves
+      - chess-features
+      - chess-game-features
+      - chess-model-predictions
+      - chess-predictions
+    networks:
+      - redpanda_network
+    depends_on:
+      redpanda-0:
+        condition: service_healthy
   console:
     container_name: redpanda-console
     image: docker.redpanda.com/redpandadata/console:v3.8.0

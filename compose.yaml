@@ -47,8 +47,8 @@ services:
     depends_on: &app-deps
       migrate:
         condition: service_completed_successfully
-      redpanda-0:
-        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
 
   ingestion-worker:
     <<: *app
@@ -66,8 +66,8 @@ services:
     <<: *app
     command: ["python", "python-pipeline/live_pipeline.py"]
     depends_on:
-      redpanda-0:
-        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully
 
   feature-extractor:
     build: go-backend
@@ -77,5 +77,5 @@ services:
     environment:
       KAFKA_BOOTSTRAP_SERVERS: redpanda-0:9092
     depends_on:
-      redpanda-0:
-        condition: service_healthy
+      kafka-topics:
+        condition: service_completed_successfully

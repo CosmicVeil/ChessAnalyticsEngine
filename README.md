@@ -236,7 +236,7 @@ With Docker running and trained artifacts in `ml-model/models/` (see the XGBoost
 docker compose up --build
 ```
 
-This launches PostgreSQL, Redpanda, the Redpanda console, a one-shot Alembic migration, the Go feature extractor, the core Python pipeline, Flask, and both web workers. Open `http://localhost:5000` (set `WEB_PORT` to change the port and `SECRET_KEY` for anything beyond local use). Stop it with `docker compose down`; add `-v` to also delete the database, Kafka data, and spooled PGNs.
+This launches PostgreSQL, Redpanda, the Redpanda console, a one-shot step that creates the Kafka topics, a one-shot Alembic migration, the Go feature extractor, the core Python pipeline, Flask, and both web workers. Open `http://localhost:5000` (set `WEB_PORT` to change the port and `SECRET_KEY` for anything beyond local use). Stop it with `docker compose down`; add `-v` to also delete the database, Kafka data, and spooled PGNs.
 
 The model artifacts are copied into the image at build time, so rebuild after retraining. The root `compose.yaml` includes `infra/docker-compose.yaml` and shares its project name, so it reuses the same PostgreSQL and Redpanda data as the manual setup below.
 
@@ -295,7 +295,7 @@ Install the Python environment and start the local infrastructure:
 
 ```bash
 uv sync
-docker compose -f infra/docker-compose.yaml up -d postgres redpanda-0 console
+docker compose -f infra/docker-compose.yaml up -d postgres redpanda-0 console kafka-topics
 ```
 
 Use the values in `.env.example`, then apply the schema:
