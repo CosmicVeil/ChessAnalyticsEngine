@@ -53,6 +53,10 @@ class FrontendPageTests(unittest.TestCase):
             self.assertIn(copy, page)
         self.assertNotIn(b"Coming soon", page)
         self.assertIn(b'<input type="url" name="lichess_url" inputmode="url"', page)
+        self.assertIn(b'name="lichess_player"', page)
+        self.assertIn(b'<option value="30" selected>Last 30 days</option>', page)
+        # The games cap comes from the API's own bounds.
+        self.assertIn(b'name="lichess_max_games" min="1" max="500" value="100"', page)
         # The size hint and client-side check come from config, not hard-coded copy.
         self.assertIn(b'data-max-upload-bytes="20971520"', page)
         self.assertIn(b'data-max-upload-label="20 MiB"', page)

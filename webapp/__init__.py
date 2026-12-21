@@ -44,7 +44,7 @@ def create_app(
         SESSION_COOKIE_SAMESITE="Lax",
     )
     from webapp.database import create_session_factory
-    from webapp.lichess import LichessStudyClient
+    from webapp.lichess import LichessClient
     from webapp.ratelimit import MemoryRateLimiter, PostgresRateLimiter
     from webapp.repository import SqlAlchemyAnalysisStore
     from webapp.services import AdapterHealthProbe
@@ -66,7 +66,7 @@ def create_app(
         or AdapterHealthProbe(sessions, resolved_settings.kafka_bootstrap_servers),
         account_store=supplied_dependencies.account_store,
         lichess_client=supplied_dependencies.lichess_client
-        or LichessStudyClient(resolved_settings.lichess_api_token),
+        or LichessClient(resolved_settings.lichess_api_token),
         # Counters must be shared by all gunicorn workers, so they live next
         # to the real store; injected test stores get a per-process fallback.
         rate_limiter=supplied_dependencies.rate_limiter

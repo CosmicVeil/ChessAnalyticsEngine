@@ -10,12 +10,18 @@ from werkzeug.exceptions import RequestEntityTooLarge
 
 from webapp.domain import GameQuery, WebDependencies
 from webapp.lichess import (
+    DEFAULT_PLAYER_MAX_GAMES,
+    InvalidPlayer,
+    InvalidPlayerFilter,
     InvalidStudyUrl,
     LichessUnavailable,
+    PlayerGamesRef,
+    PlayerNotFound,
     StudyForbidden,
     StudyNotFound,
     StudyRef,
     parse_study_url,
+    player_games_ref,
 )
 from webapp.pgn import iter_pgn_games
 from webapp.services import health_view
@@ -96,10 +102,12 @@ def create_analysis():
     has_paste = pasted is not None and pasted != ""
     lichess_url = request.form.get("lichess_url")
     has_lichess = lichess_url is not None and bool(lichess_url.strip())
-    if sum((has_file, has_paste, has_lichess)) != 1:
+    lichess_player = request.form.get("lichess_player")
+    has_player = lichess_player is not None and bool(lichess_player.strip())
+    if sum((has_file, has_paste, has_lichess, has_player)) != 1:
         return _error(
             "invalid_source_selection",
-            "Submit exactly one PGN file, pasted PGN, or Lichess Study URL.",
+            "Submit exactly one PGN file, pasted PGN, Lichess Study URL, or Lichess player.",
             400,
         )
     engine = request.form.get("engine", "").strip().lower()
@@ -113,6 +121,20 @@ def create_analysis():
         except InvalidStudyUrl as error:
             return _error("invalid_lichess_url", str(error), 400)
 
+    player = None
+    if has_player:
+        try:
+            player = player_games_ref(
+                lichess_player,
+                since_days=_form_since_days(),
+                max_games=_form_integer("lichess_max_games", DEFAULT_PLAYER_MAX_GAMES),
+                now=datetime.now(UTC),
+            )
+        except InvalidPlayer as error:
+            return _error("invalid_lichess_player", str(error), 400)
+        except InvalidPlayerFilter as error:
+            return _error("invalid_lichess_filter", str(error), 400)
+
     dependencies = _dependencies()
     spool = dependencies.spool_service
     source = None
@@ -121,6 +143,8 @@ def create_analysis():
             source = spool.spool_file(uploaded.stream, uploaded.filename)
         elif study is not None:
             source = _spool_lichess_study(dependencies, study)
+        elif player is not None:
+            source = _spool_lichess_player(dependencies, player)
         else:
             source = spool.spool_text(pasted)
     except SourceTooLarge as error:
@@ -129,6 +153,8 @@ def create_analysis():
         return _error("lichess_study_not_found", str(error), 404)
     except StudyForbidden as error:
         return _error("lichess_study_private", str(error), 403)
+    except PlayerNotFound as error:
+        return _error("lichess_player_not_found", str(error), 404)
     except LichessUnavailable as error:
         return _error("lichess_unavailable", str(error), 502)
 
@@ -140,6 +166,12 @@ def create_analysis():
         return _error("invalid_pgn", str(error), 422)
     if first is None:
         source.spool_path.unlink(missing_ok=True)
+        if player is not None:
+            return _error(
+                "empty_pgn",
+                f"{player.username} has no finished standard games in that window.",
+                422,
+            )
         return _error("empty_pgn", "The submitted source contains no games.", 422)
 
     try:
@@ -171,6 +203,35 @@ def _spool_lichess_study(dependencies: WebDependencies, study: StudyRef):
         raise LichessUnavailable("The Lichess download was interrupted.") from error
     finally:
         response.close()
+
+
+def _spool_lichess_player(dependencies: WebDependencies, player: PlayerGamesRef):
+    """Stream the player's game export straight into the private spool."""
+    response = dependencies.lichess_client.open_player_games(player)
+    try:
+        return dependencies.spool_service.spool_remote(response, player.source_name, "lichess")
+    except OSError as error:
+        raise LichessUnavailable("The Lichess download was interrupted.") from error
+    finally:
+        response.close()
+
+
+def _form_since_days() -> int | None:
+    """Empty or "all" means no time window; anything else must be whole days."""
+    value = request.form.get("lichess_since_days", "").strip().lower()
+    if value in {"", "all"}:
+        return None
+    return _form_integer("lichess_since_days", None)
+
+
+def _form_integer(name: str, default: int | None) -> int | None:
+    value = request.form.get(name, "").strip()
+    if value == "":
+        return default
+    try:
+        return int(value)
+    except ValueError as error:
+        raise InvalidPlayerFilter(f"{name} must be a whole number.") from error
 
 
 @api.get("/analyses/<uuid:job_id>")

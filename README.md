@@ -29,7 +29,7 @@ Flask, the PGN ingestion worker, and the result worker run as three independent 
 ## What the web application provides
 
 - A combined upload and live-results Home with an editorial, animated presentation and layered chess-piece motion.
-- PGN file upload and pasted PGN submission. The Lichess Study control is present but deliberately returns `501 connector_unavailable` until its connector is implemented.
+- PGN file upload, pasted PGN, a Lichess Study URL, or a Lichess player (profile URL or username). A player import fetches that player's finished standard games (no variants), newest first, from a chosen window (last 24 hours to last year, or all time), capped at 1–500 games (default 100).
 - Streaming PGN parsing with bounded private disk spooling instead of loading a large upload into memory.
 - Per-game state and separate PyTorch/XGBoost scores, rendered in original PGN order as results arrive.
 - Status, agreement, and score-range filtering with cursor pagination.
@@ -412,7 +412,7 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `KAFKA_BOOTSTRAP_SERVERS` | Kafka/Redpanda brokers | `localhost:19092` |
 | `KAFKA_WEB_RESULT_GROUP` | Web result consumer group | `chess-web-results-v1` |
 | `PGN_SPOOL_DIRECTORY` | Private temporary PGN storage | `.runtime/pgn-spool` |
-| `MAX_PGN_UPLOAD_BYTES` | File upload limit (also used for Lichess Study downloads) | 20 MiB |
+| `MAX_PGN_UPLOAD_BYTES` | File upload limit (also used for Lichess Study and player downloads) | 20 MiB |
 | `MAX_PASTED_PGN_BYTES` | Pasted-text limit | 10 MiB |
 | `SECRET_KEY` | Flask secret | development value only |
 | `SESSION_COOKIE_SECURE` | Send the session cookie over HTTPS only (`true`/`false`); `compose.prod.yaml` sets `true` | `false` |

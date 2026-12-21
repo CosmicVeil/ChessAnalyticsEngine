@@ -10,7 +10,7 @@ from tests.web_app.fakes import FakeAnalysisStore
 from webapp import create_app
 from webapp.config import Settings
 from webapp.domain import WebDependencies
-from webapp.lichess import LichessUnavailable, StudyForbidden, StudyNotFound
+from webapp.lichess import LichessUnavailable, PlayerNotFound, StudyForbidden, StudyNotFound
 from webapp.spool import SpoolService
 
 
@@ -37,6 +37,9 @@ class FakeLichessClient:
         if self.error is not None:
             raise self.error
         return io.BytesIO(self.body)
+
+    def open_player_games(self, ref):
+        return self.open_pgn(ref)
 
 
 class ApiTests(unittest.TestCase):
@@ -236,6 +239,59 @@ class ApiTests(unittest.TestCase):
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 503)
         self.assertEqual(response.get_json()["status"], "unavailable")
+
+
+    def _post_player(self, player="https://lichess.org/@/Ada", **fields):
+        data = {"csrf_token": self.csrf, "engine": "nnue", "lichess_player": player}
+        data.update(fields)
+        return self.client.post("/api/analyses", data=data)
+
+    def test_lichess_player_games_are_fetched_with_window_and_cap(self):
+        response = self._post_player(lichess_since_days="30", lichess_max_games="25")
+        self.assertEqual(response.status_code, 202)
+        job = response.get_json()["job"]
+        self.assertEqual(job["source_type"], "lichess")
+        self.assertEqual(job["source_name"], "lichess-Ada-last-30d.pgn")
+        (ref,) = self.lichess.requested
+        self.assertEqual((ref.username, ref.since_days, ref.max_games), ("Ada", 30, 25))
+        self.assertIsNotNone(ref.since_ms)
+
+    def test_lichess_player_defaults_to_all_time_and_default_cap(self):
+        self.assertEqual(self._post_player("Ada", lichess_since_days="all").status_code, 202)
+        (ref,) = self.lichess.requested
+        self.assertIsNone(ref.since_ms)
+        self.assertEqual(ref.max_games, 100)
+
+    def test_lichess_player_input_errors_are_rejected_before_any_fetch(self):
+        cases = [
+            ({"player": "https://evil.example/@/Ada"}, "invalid_lichess_player"),
+            ({"lichess_since_days": "soon"}, "invalid_lichess_filter"),
+            ({"lichess_since_days": "0"}, "invalid_lichess_filter"),
+            ({"lichess_max_games": "501"}, "invalid_lichess_filter"),
+        ]
+        for fields, code in cases:
+            with self.subTest(code=code, fields=fields):
+                response = self._post_player(**fields)
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["error"]["code"], code)
+        both = self.client.post(
+            "/api/analyses",
+            data={"csrf_token": self.csrf, "engine": "nnue", "lichess_player": "Ada", "pgn_text": PGN},
+        )
+        self.assertEqual(both.get_json()["error"]["code"], "invalid_source_selection")
+        self.assertEqual(self.lichess.requested, [])
+
+    def test_lichess_player_not_found_and_empty_window_are_structured(self):
+        self.lichess.error = PlayerNotFound("missing")
+        response = self._post_player()
+        self.assertEqual(response.status_code, 404)
+        self.assertEqual(response.get_json()["error"]["code"], "lichess_player_not_found")
+        self.lichess.error = None
+        self.lichess.body = b""
+        empty = self._post_player(lichess_since_days="1")
+        self.assertEqual(empty.status_code, 422)
+        self.assertIn("Ada has no finished standard games", empty.get_json()["error"]["message"])
+        self.assertEqual(list(Path(self.temporary.name).iterdir()), [])
 
 
 if __name__ == "__main__":

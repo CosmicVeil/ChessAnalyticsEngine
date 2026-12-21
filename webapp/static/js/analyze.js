@@ -142,6 +142,11 @@ if (form) {
     if (sourceTabs.mode === "file" && fileInput.files[0]) data.append("pgn_file", fileInput.files[0]);
     if (sourceTabs.mode === "paste") data.append("pgn_text", textarea.value);
     if (sourceTabs.mode === "lichess") data.append("lichess_url", form.elements.lichess_url.value);
+    if (sourceTabs.mode === "player") {
+      data.append("lichess_player", form.elements.lichess_player.value);
+      data.append("lichess_since_days", form.elements.lichess_since_days.value);
+      data.append("lichess_max_games", form.elements.lichess_max_games.value);
+    }
     form.classList.add("is-submitting");
     form.querySelector("button[type=submit]").disabled = true;
     status.textContent = "Stamping source and opening a durable job…";

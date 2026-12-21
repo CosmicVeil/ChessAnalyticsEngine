@@ -5,11 +5,21 @@ import uuid
 from flask import Blueprint, abort, current_app, g, render_template, request
 
 from webapp.auth import login_required, owns_job, valid_csrf
+from webapp.lichess import DEFAULT_PLAYER_MAX_GAMES, MAX_PLAYER_MAX_GAMES
 from webapp.models import ANALYSIS_ENGINES
 from webapp.spool import describe_byte_limit
 
 
 pages = Blueprint("pages", __name__)
+
+
+@pages.app_context_processor
+def player_import_limits():
+    # Rendered into the form so the UI never drifts from the API's bounds.
+    return {
+        "player_max_games_default": DEFAULT_PLAYER_MAX_GAMES,
+        "player_max_games_limit": MAX_PLAYER_MAX_GAMES,
+    }
 
 
 @pages.get("/")
