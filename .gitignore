@@ -9,6 +9,8 @@ data/*.pgn
 ml-model/chess_dataset.csv
 ml-model/chess_dataset_without_engine.csv
 ml-model/engine_features_cache.jsonl
+ml-model/player_labels.csv
+ml-model/player_data/
 ml-model/models/
 .runtime/
 

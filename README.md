@@ -186,6 +186,20 @@ Five fresh 70/30 grouped splits (seeds 301-305) retrain the old pipeline (old da
 | Recall, both calibrated at 0.5% FPR | 89.1% | 91.2% | +2.1 points (0.5) | 5 of 5 |
 | Accuracy, both calibrated at 0.5% FPR | 95.6% | 96.4% | +0.8 points (0.15) | 5 of 5 |
 
+### Player-level model (experiment)
+
+A game score covers both players, so it cannot say who was engine-like. This model judges one player's history instead. It is local only, not part of the live pipeline, and its answer is evidence, never a verdict. The data are Lichess players who were or were not marked for breaking the rules, matched on rating, speed, period and number of games.
+
+1. `ml-model/side_scorer.py` scores one side of one game: how surprising the moves are for this rating in these positions.
+2. `ml-model/thinking_time.py` measures how even the thinking times are compared with what people need in those positions.
+3. `ml-model/player_model.py` combines a player's games. Only players are labelled, not games, so it learns how much the strongest games count (multiple-instance learning). Under 10 scored games the answer is "not enough evidence".
+
+On development players it has not seen, it catches 30.5% of marked players while flagging 1% of the others (95% interval 27.4-34.0%; AUC 0.70). Averaging the game scores catches 24.8% and win rate alone 15.7%. The goal was 80%. Most marked players show no trace in this evidence, and part of the score reflects underrated new accounts. If 1% of players cheated, only about a quarter of the flagged ones would be marked.
+
+The locked test, opened once on 586 players never used before, agrees: 28.4% caught (22.1-35.2%) at 0.8% flagged (3 of 392), AUC 0.70. A stricter rule, fixed beforehand, also requires the score to stay above the cutoff without the player's best game: 25.8% caught, 1 of 392 flagged. The locked set is now used up, so a changed model needs new players for its final test.
+
+From `ml-model/`: `evaluate_players.py develop` prints these numbers and `player_report.py PLAYER` lists the games behind a score. Every experiment, failures included, is in `ml-model/experiments/player_model.md`. The older `player_history.py` and `evaluate_player_model.py` hold the first experiment, on simulated cheaters.
+
 ### Limits: why not 0.1% false positives at 99% accuracy
 
 Nothing tried here gets close to both together. This is strong evidence, not a mathematical proof: a new kind of feature could still change it. The evidence, from training games and fresh splits (points marked \* were measured on the original 27k games):
