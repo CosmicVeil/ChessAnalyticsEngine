@@ -463,10 +463,12 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 Unit tests do not require live services:
 
 ```bash
-.venv/bin/python -m unittest discover -s tests -v
+.venv/bin/python tests/run_all.py
 cd go-backend
 go test -count=1 ./...
 ```
+
+`tests/run_all.py` gives each test module its own process and exits non-zero if any of them fails or crashes. Do not use `python -m unittest discover -s tests`: it loads XGBoost and PyTorch into one process, which can crash on macOS. To run one module, name it: `.venv/bin/python -m unittest tests.test_nnue -v`. `tests.test_inference_artifacts` needs the trained files in `ml-model/models/`, which are not committed.
 
 The PostgreSQL tests are opt-in:
 
