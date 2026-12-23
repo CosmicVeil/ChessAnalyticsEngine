@@ -1,8 +1,8 @@
 # Chess Analytics Engine
 
-Chess Analytics Engine turns complete chess games into one feature vector per game, scores that vector with isolated PyTorch and XGBoost workers, and joins both outputs into a live result. The Flask application is a separate adapter: it accepts PGN batches, publishes their games into the existing Kafka pipeline, and streams durable game-by-game updates back to the browser.
+Chess Analytics Engine turns complete chess games into one feature vector per game, scores it with isolated model workers, and joins their outputs into a live result. A PyTorch baseline always runs next to the engine you choose: XGBoost, NNUE (which also reads the ordered moves), or a consensus of the two. The Flask application is a separate adapter: it accepts PGN batches, publishes their games into the existing Kafka pipeline, and streams durable game-by-game updates back to the browser.
 
-The browser calls the two outputs **model scores**. They are bounded to zero through one, but they are not calibrated probabilities and they do not prove cheating.
+The browser calls these outputs **model scores**. They are bounded to zero through one, but they are not calibrated probabilities and they do not prove cheating.
 
 ## System shape
 
@@ -19,7 +19,7 @@ web ingestion   | web result worker
   v             |
 chess-moves -> Go feature extraction -> chess-features
     -> game-level aggregation -> chess-game-features
-    -> PyTorch worker + XGBoost worker
+    -> PyTorch worker + XGBoost worker and/or NNUE worker (chosen per job)
     -> chess-model-predictions -> prediction reporter
     -> chess-predictions
 ```
@@ -28,15 +28,16 @@ Flask, the PGN ingestion worker, and the result worker run as three independent 
 
 ## What the web application provides
 
-- A combined upload and live-results Home with an editorial, animated presentation and layered chess-piece motion.
+- Accounts with private, owner-only analyses, a preferred engine, and a history of past jobs.
+- A public overview (`/`) and benchmark page (`/evaluation`), and a signed-in workspace (`/analyze`) for choosing an engine and submitting games.
 - PGN file upload, pasted PGN, a Lichess Study URL, or a Lichess player (profile URL or username). A player import fetches that player's finished standard games (no variants), newest first, from a chosen window (last 24 hours to last year, or all time), capped at 1–500 games (default 100).
 - Streaming PGN parsing with bounded private disk spooling instead of loading a large upload into memory.
-- Per-game state and separate PyTorch/XGBoost scores, rendered in original PGN order as results arrive.
-- Status, agreement, and score-range filtering with cursor pagination.
+- Per-game state with separate scores for the PyTorch baseline and the chosen engine, rendered in original PGN order as results arrive.
+- Status, agreement, and minimum-score filters, with more games loading as you scroll (cursor pagination, 50 games at a time).
 - Resumable Server-Sent Events backed by PostgreSQL event rows. Job status includes an additive `event_cursor`; the browser loads the initial game snapshot, then opens the stream with `?after=<event_cursor>` so restoring a large active job skips replayed history without missing later events. Reconnecting with `Last-Event-ID` remains supported.
-- Reduced-motion support, keyboard focus states, responsive layouts, and true-alpha PNG piece assets.
+- Light and dark themes, reduced-motion support, keyboard focus states, and responsive layouts.
 
-Anonymous job IDs are unguessable UUIDs, but this release has no accounts or authorization. Add access control before accepting private games on a public deployment.
+Every analysis belongs to the account that created it. Its page and API routes answer `404` to any other signed-in account. Passwords are stored as hashes, and forms that change data carry a CSRF token. There is no email verification or password reset yet.
 
 ## Why PostgreSQL instead of SQLite
 
@@ -222,7 +223,7 @@ The topic topology and process isolation remain intact. Changes to the existing 
 3. XGBoost training now fits min/max metadata on training rows and writes a validated preprocessing sidecar. Its live worker loads that sidecar before scoring.
 4. PyTorch live inference now repeats training-time L2 normalization, validates checkpoint metadata, and converts the logit with sigmoid.
 5. The new Flask process and its two web workers sit outside the core. They use existing `chess-moves` and `chess-predictions` topics; no core topic was renamed and the two model libraries remain in separate processes.
-6. `live_pipeline.py` is an additive supervisor for the four existing Python core workers. It imports no model or Flask code, and it stops the remaining workers if one exits so a partially running pipeline is visible immediately.
+6. `live_pipeline.py` is an additive supervisor for the five Python core workers (game collector, XGBoost, NNUE, PyTorch, and prediction reporter). It imports no model or Flask code, and it stops the remaining workers if one exits so a partially running pipeline is visible immediately.
 
 The web layer also adds PostgreSQL, Alembic migrations, private PGN spooling, durable job events, and idempotent result storage. These additions adapt the pipeline for browser workloads without moving feature extraction or inference into Flask. The frontend presentation work changes neither feature extraction nor model inference.
 
@@ -230,7 +231,9 @@ The job-status response now carries top-level `event_cursor` resume metadata alo
 
 ## Quick start (Docker)
 
-With Docker running and trained artifacts in `ml-model/models/` (see the XGBoost retraining command below), start the whole stack from the repository root:
+You need Docker and the trained models. The models and the training data are **not in this repository** (both are git-ignored), so a fresh clone must get or train them first (see [Local setup](#local-setup)). `ml-model/models/` must contain `feature_schema.json`, `pytorch_model.pt`, `xgboost_model.json`, `xgboost_preprocessing.json`, and `nnue_model.pt`; all three model workers always start, and each exits if its files are missing.
+
+Then start the whole stack from the repository root:
 
 ```bash
 docker compose up --build
@@ -291,14 +294,14 @@ The dump includes `alembic_version`, so migrations resume from the backed-up rev
 
 ## Local setup
 
-Install the Python environment and start the local infrastructure:
+You need Python 3.14+, [uv](https://docs.astral.sh/uv/), Go, Docker, and Stockfish. Install the Python environment and start the local infrastructure:
 
 ```bash
 uv sync
 docker compose -f infra/docker-compose.yaml up -d postgres redpanda-0 console kafka-topics
 ```
 
-Use the values in `.env.example`, then apply the schema:
+Set the connection variables (every terminal below needs them), then apply the schema:
 
 ```bash
 export DATABASE_URL=postgresql+psycopg://chess:chess@localhost:15432/chess_analytics
@@ -313,17 +316,18 @@ cd go-backend
 go run .
 ```
 
-Start all four Python core workers together from the repository root:
+Start all five Python core workers together from the repository root:
 
 ```bash
 .venv/bin/python python-pipeline/live_pipeline.py
 ```
 
-For debugging, stop the supervisor and start the same workers individually:
+For debugging, stop the supervisor and start the same workers individually, each in its own terminal:
 
 ```bash
 .venv/bin/python python-pipeline/live_game_collector.py
-.venv/bin/python python-pipeline/xgboost_inference.py   # or nnue_inference.py with CHESS_ENGINE=nnue
+.venv/bin/python python-pipeline/xgboost_inference.py
+.venv/bin/python python-pipeline/nnue_inference.py
 .venv/bin/python python-pipeline/torch_inference.py
 .venv/bin/python python-pipeline/prediction_reporter.py
 ```
@@ -372,11 +376,7 @@ cd ml-model
 
 The feature schema is shared by all three engines, so after adding a feature retrain PyTorch too (`train_torch.py`), or its worker refuses to start.
 
-Then run the pipeline with the NNUE engine in place of XGBoost:
-
-```bash
-.venv/bin/python python-pipeline/live_pipeline.py
-```
+Restart the pipeline afterwards so the workers load the new models. There is no engine switch to set: the supervisor always runs XGBoost and NNUE, and each analysis uses the engine chosen in the form.
 
 ## Clear unfinished analysis state
 
@@ -415,6 +415,7 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `MAX_PGN_UPLOAD_BYTES` | File upload limit (also used for Lichess Study and player downloads) | 20 MiB |
 | `MAX_PASTED_PGN_BYTES` | Pasted-text limit | 10 MiB |
 | `SECRET_KEY` | Flask secret | development value only |
+| `LICHESS_API_TOKEN` | Optional Lichess token for Study and player imports. The compose files do not pass it to the containers | none |
 | `SESSION_COOKIE_SECURE` | Send the session cookie over HTTPS only (`true`/`false`); `compose.prod.yaml` sets `true` | `false` |
 | `TRUST_PROXY_HEADERS` | Take the client IP from the last `X-Forwarded-For` hop (Werkzeug `ProxyFix`). Only safe behind a proxy that sets that header; `compose.prod.yaml` sets `true` | `false` |
 | `RATE_LIMITS_ENABLED` | Master switch for all rate limits | `true` |
@@ -423,6 +424,7 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `ANALYSES_PER_HOUR` | Analyses one account may start in any rolling hour | `20` |
 | `MAX_ACTIVE_ANALYSES` | Unfinished (queued/parsing/live) analyses one account may have at once | `3` |
 | `BACKUP_HOUR_UTC` / `BACKUP_RETENTION_DAYS` | `postgres-backup` schedule and retention (`compose.prod.yaml` only) | `3` / `7` |
+| `WEB_PORT` | Host port for Flask in the Docker quick start (`compose.yaml` only) | `5000` |
 | `CHESS_ENGINE` | Fallback engine for focused standalone/debug reporter runs; web jobs carry their own persisted choice | `xgboost` |
 | `STOCKFISH_PATH` | Stockfish binary for the Go feature extractor | `stockfish` on `PATH` |
 
@@ -433,12 +435,13 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `GET /` | Public product overview and repository benchmark highlights |
 | `GET/POST /create-account` | Create a persisted local account and authenticated session (POST rate-limited per IP) |
 | `GET/POST /sign-in` | Sign in to an existing account (POST rate-limited per IP) |
-| `GET /evaluation` | Repository-backed model benchmark and interpretation guidance |
-| `GET /analyze` | Authenticated engine selection and PGN upload/paste workspace |
+| `POST /sign-out` | End the session |
+| `GET /evaluation` | Repository-backed model benchmark and interpretation guidance. It still shows the older 8,090-game results; the 20,090-game table above is newer |
+| `GET /analyze` | Authenticated engine selection and workspace for a PGN upload, pasted PGN, Lichess Study, or Lichess player |
 | `GET /analyses/<job_id>` | Authenticated, owner-only restorable live job |
 | `GET/POST /profile` | Persisted preferences, usage totals, privacy information, and owned history |
 | `GET /system` | Information page (legacy route) |
-| `POST /api/analyses` | Authenticated creation of an owned file or paste analysis job (rate-limited per account; `429` + `Retry-After`) |
+| `POST /api/analyses` | Authenticated creation of an owned analysis job from exactly one source: file, paste, Lichess Study, or Lichess player (rate-limited per account; `429` + `Retry-After`) |
 | `GET /api/analyses/<job_id>` | Owner-only job snapshot, counters, engine, and SSE resume cursor |
 | `GET /api/analyses/<job_id>/games` | Owner-only filtered, paginated game results |
 | `GET /api/analyses/<job_id>/events` | Owner-only durable SSE updates |
@@ -446,13 +449,16 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 
 ## Verification
 
-Unit tests do not require live services:
+Unit tests do not require live services. Two artifact tests need the trained models in `ml-model/models/` and fail without them:
 
 ```bash
 .venv/bin/python -m unittest discover -s tests -v
-cd go-backend
-go test -count=1 ./...
+.venv/bin/python -m unittest tests/docker_help/test_clear_analysis_state.py
+node --test tests/frontend/*.test.mjs
+(cd go-backend && go test -count=1 ./...)
 ```
+
+The second command is separate because test discovery does not find the cleanup-tool tests in `tests/docker_help/`.
 
 The PostgreSQL tests are opt-in:
 
@@ -462,3 +468,7 @@ export TEST_DATABASE_URL=postgresql+psycopg://chess:chess@localhost:15432/chess_
 ```
 
 The integration test exercises submission, PGN streaming, an immediate per-game result race, idempotent replay, source-ordered API results, and resumable SSE against real PostgreSQL transactions.
+
+## Design history
+
+`docs/` holds dated plans and specs, written before each change was built. They are kept as a record and are not updated, so some describe pages or limits that have since changed. This README describes the current system.
