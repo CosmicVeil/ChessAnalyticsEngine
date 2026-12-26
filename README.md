@@ -436,7 +436,7 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `GET/POST /create-account` | Create a persisted local account and authenticated session (POST rate-limited per IP) |
 | `GET/POST /sign-in` | Sign in to an existing account (POST rate-limited per IP) |
 | `POST /sign-out` | End the session |
-| `GET /evaluation` | Repository-backed model benchmark and interpretation guidance. It still shows the older 8,090-game results; the 20,090-game table above is newer |
+| `GET /evaluation` | Repository-backed model benchmark and interpretation guidance. It shows the 20,090-game table above |
 | `GET /analyze` | Authenticated engine selection and workspace for a PGN upload, pasted PGN, Lichess Study, or Lichess player |
 | `GET /analyses/<job_id>` | Authenticated, owner-only restorable live job |
 | `GET/POST /profile` | Persisted preferences, usage totals, privacy information, and owned history |

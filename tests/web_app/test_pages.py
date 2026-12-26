@@ -74,8 +74,27 @@ class FrontendPageTests(unittest.TestCase):
 
     def test_evaluation_uses_repository_metrics_and_labels_saved_data(self):
         page = self.client.get("/evaluation").data
-        for copy in (b"97.58%", b"97.17%", b"1.37%", b"8,090 games", b"Repository data", b"not live production telemetry"):
+        for copy in (b"95.93%", b"97.41%", b"95.77%", b"0.33%", b"20,090 games", b"Repository data", b"not live production telemetry"):
             self.assertIn(copy, page)
+
+    def test_every_page_quotes_the_current_benchmark(self):
+        home = self.client.get("/").data
+        for copy in (
+            b"<strong>97.41%</strong><span><b>XGBoost</b> held-out accuracy",
+            b"<strong>0.33%</strong><span><b>NNUE + XGBoost</b> false-positive rate",
+            b"<strong>95.93%</strong></footer>",
+            b"<strong>97.41%</strong></footer>",
+            b"<strong>95.77%</strong></footer>",
+        ):
+            self.assertIn(copy, home)
+        self.login()
+        picker = self.client.get("/analyze").data
+        for copy in (
+            "Sequence-aware · 95.93% held-out accuracy",
+            "Feature-driven · 97.41% held-out accuracy",
+            "Consensus · 0.33% held-out false-positive rate",
+        ):
+            self.assertIn(copy.encode(), picker)
 
     def test_profile_uses_owned_persisted_history(self):
         owner = self.login()
