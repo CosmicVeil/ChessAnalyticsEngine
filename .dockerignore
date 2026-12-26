@@ -14,3 +14,11 @@ docs/
 tests/
 data/
 ml-model/chess_dataset.csv
+# Training data and score tables. The app only needs the trained models.
+ml-model/chess_dataset_without_engine.csv
+ml-model/engine_features_cache.jsonl
+ml-model/player_data/
+ml-model/models/*.csv
+ml-model/models/after_more_examples/
+ml-model/models/side_nested/
+ml-model/models/side_blend_check/

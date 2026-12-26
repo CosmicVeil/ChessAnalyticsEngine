@@ -45,6 +45,7 @@ def create_app(
     )
     from webapp.database import create_session_factory
     from webapp.lichess import LichessClient
+    from webapp.player_checks import SqlAlchemyPlayerCheckStore
     from webapp.ratelimit import MemoryRateLimiter, PostgresRateLimiter
     from webapp.repository import SqlAlchemyAnalysisStore
     from webapp.services import AdapterHealthProbe
@@ -75,6 +76,8 @@ def create_app(
             if supplied_dependencies.store is None
             else MemoryRateLimiter()
         ),
+        player_check_store=supplied_dependencies.player_check_store
+        or (None if sessions is None else SqlAlchemyPlayerCheckStore(sessions)),
     )
     app.extensions["web_settings"] = resolved_settings
     app.extensions["web_dependencies"] = resolved_dependencies
@@ -89,10 +92,12 @@ def create_app(
 
     from webapp.api import api
     from webapp.pages import pages
+    from webapp.player_routes import players
 
     app.register_blueprint(api)
     app.register_blueprint(auth)
     app.register_blueprint(pages)
+    app.register_blueprint(players)
     return app
 
 

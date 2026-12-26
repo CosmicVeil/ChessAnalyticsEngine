@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}{{ check.player }} · Player check · Chess Analytics Engine{% endblock %}
+{% block page %}players{% endblock %}
+{% block content %}
+{% set verdict = check.verdict %}
+<div class="page workspace-page">
+  <header class="page-heading">
+    <p class="eyebrow"><i></i> Player check</p>
+    <h1>{{ check.player }}</h1>
+    <p>{{ check.source_name }} · {{ check.created_at.strftime('%Y-%m-%d') }}</p>
+  </header>
+
+  {% if not check.finished %}
+  <section class="card check-progress" data-check-id="{{ check.id }}">
+    <h2>Checking the games</h2>
+    <p data-progress-text aria-live="polite">{% if check.status == 'queued' %}Waiting for a free worker{% else %}Reading the games{% endif %}</p>
+    <p>You can leave this page. The result stays under Recent checks.</p>
+    <div class="progress-track"><i data-progress-bar></i></div>
+  </section>
+
+  {% elif not verdict %}
+  <section class="card verdict-card">
+    <h2>This check failed</h2>
+    <p>{{ check.error_message }}</p>
+  </section>
+
+  {% else %}
+  <section class="card verdict-card{% if verdict.answer == 'strong_signs' %} is-strong{% endif %}">
+    <h2>{{ verdict.headline }}</h2>
+    {% if verdict.answer == 'strong_signs' %}
+    <p>The games together look like engine help, even without the most unusual one. In testing, 4 of 1,653 ordinary players got this answer (0.2%). Because most people do not cheat, that can still mean about half of the players who get it are innocent.</p>
+    {% elif verdict.answer == 'one_game_decides' %}
+    <p>The score is over the line, but only because of one game. One very good game is not evidence of cheating. Check again when there are more games.</p>
+    {% elif verdict.answer == 'no_strong_signs' %}
+    <p>This does not clear the player. In testing, the check missed about 7 of 10 players whom Lichess had marked for breaking its rules.</p>
+    {% elif verdict.answer == 'outside_tested_range' %}
+    <p>The moves are far weaker than those of the players this check was tested on, who are mostly rated 1600 or higher. A score would mean nothing here, so there is none.</p>
+    {% else %}
+    <p>{{ verdict.scored_games }} of the games could be judged and {{ verdict.needed_games }} are needed. With fewer, a single game would weigh too much.</p>
+    {% endif %}
+    {% if verdict.score is not none %}
+    <dl class="verdict-facts">
+      <div><dt>Games counted</dt><dd>{{ verdict.scored_games }}</dd></div>
+      <div><dt>Score (line at {{ '%.2f'|format(verdict.cutoff) }})</dt><dd>{{ '%.2f'|format(verdict.score) }}</dd></div>
+      <div><dt>Ordinary players scoring this high</dt><dd>{{ '{:,}'.format(verdict.ordinary_players_above) }} of {{ '{:,}'.format(verdict.ordinary_players) }}</dd></div>
+    </dl>
+    {% endif %}
+  </section>
+
+  {% if verdict.games %}
+  <section class="card verdict-card" aria-labelledby="top-games">
+    <h2 id="top-games">Games that raise the score most</h2>
+    <p>A place to start looking. A game on this list is not a game with engine help.</p>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th scope="col">Opponent</th><th scope="col">Played</th><th scope="col">Color</th><th scope="col">Result</th><th scope="col">Added to score</th></tr></thead>
+        <tbody>
+          {% for game in verdict.games %}
+          <tr><th scope="row">{{ game.opponent }}</th><td>{% if game.link %}<a href="{{ game.link }}" target="_blank" rel="noopener noreferrer">{{ game.date or 'Open game' }}</a>{% else %}{{ game.date }}{% endif %}</td><td>{{ game.color|capitalize }}</td><td>{{ game.result }}</td><td>{{ '%+.2f'|format(game.contribution) }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </section>
+  {% endif %}
+
+  <section class="card verdict-card" aria-labelledby="keep-in-mind">
+    <h2 id="keep-in-mind">Keep in mind</h2>
+    <ul class="verdict-notes">
+      <li>This is evidence to look into, not proof. Do not accuse anyone because of it.</li>
+      {% if verdict.score is not none %}
+      <li>Strong players who are new or underrated win a lot and can look suspicious.</li>
+      {% if verdict.clocked_games < verdict.scored_games %}<li>{{ verdict.scored_games - verdict.clocked_games }} of the counted games have no clock times, so the check sees less in them and misses more.</li>{% endif %}
+      {% if verdict.rated_games < verdict.scored_games %}<li>{{ verdict.scored_games - verdict.rated_games }} of the counted games have no rating for this player. They are judged as if the player could be strong, so the check misses more.</li>{% endif %}
+      {% endif %}
+      {% if verdict.skipped %}<li>Left out: {% for reason, count in verdict.skipped.items() %}{{ count }} {{ reason }}{% if not loop.last %}, {% endif %}{% endfor %}.</li>{% endif %}
+    </ul>
+  </section>
+  {% endif %}
+
+  <p><a class="text-link" href="{{ url_for('players.index') }}">Check another player</a></p>
+</div>
+{% endblock %}
+{% block scripts %}{% if not check.finished %}<script type="module" src="{{ url_for('static', filename='js/players.js') }}"></script>{% endif %}{% endblock %}

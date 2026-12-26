@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+{% block title %}Check a player · Chess Analytics Engine{% endblock %}
+{% block page %}players{% endblock %}
+{% block content %}
+<div class="page workspace-page">
+  <header class="page-heading">
+    <p class="eyebrow"><i></i> Player check</p>
+    <h1>Check a player</h1>
+    <p>One game says little. This looks at a player's moves across their latest {{ history_games }} games and says whether they look like engine help.</p>
+  </header>
+
+  <section class="card submission-card" aria-labelledby="player-source-title">
+    <form class="source-form" data-player-form data-max-upload-bytes="{{ max_upload_bytes }}" data-max-upload-label="{{ max_upload_label }}" novalidate>
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <fieldset class="source-choice">
+        <legend id="player-source-title">Whose games?</legend>
+        <div class="source-tabs" role="tablist" aria-orientation="horizontal" aria-label="Where the games come from">
+          <button id="player-tab-profile" type="button" role="tab" aria-selected="true" aria-controls="player-panel-profile" data-mode-button="profile">Lichess player</button>
+          <button id="player-tab-file" type="button" role="tab" aria-selected="false" aria-controls="player-panel-file" data-mode-button="file">Upload PGN</button>
+          <button id="player-tab-paste" type="button" role="tab" aria-selected="false" aria-controls="player-panel-paste" data-mode-button="paste">Paste PGN</button>
+        </div>
+        <section id="player-panel-profile" class="source-panel is-active" role="tabpanel" aria-labelledby="player-tab-profile" data-mode-panel="profile">
+          <label class="paste-field">Lichess profile or username<input type="text" name="lichess_player" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="https://lichess.org/@/username"></label>
+          <small class="player-note">Reads the latest {{ history_games }} rated blitz, rapid and classical games.</small>
+        </section>
+        <section id="player-panel-file" class="source-panel" role="tabpanel" aria-labelledby="player-tab-file" data-mode-panel="file" hidden>
+          <label class="paste-field">PGN file, up to {{ max_upload_label }}<input type="file" name="pgn_file" accept=".pgn,application/x-chess-pgn,text/plain"></label>
+        </section>
+        <section id="player-panel-paste" class="source-panel" role="tabpanel" aria-labelledby="player-tab-paste" data-mode-panel="paste" hidden>
+          <label class="paste-field">PGN<textarea name="pgn_text" rows="10" spellcheck="false" placeholder='[White "Player A"]&#10;[Black "Player B"]&#10;&#10;1. e4 c5 2. Nf3 ...'></textarea></label>
+        </section>
+        <div class="player-name-field" data-player-name hidden>
+          <label class="paste-field">Player's name in the PGN<input type="text" name="player_name" maxlength="100" autocomplete="off" spellcheck="false" placeholder="Player A"></label>
+          <small class="player-note">At least 10 of their games are needed. Bullet and variants are left out.</small>
+        </div>
+      </fieldset>
+      <div class="submission-row">
+        <p><strong>Only you can see the result.</strong> It is evidence, not proof.</p>
+        <button class="button primary" type="submit">Check player</button>
+      </div>
+      <div class="form-status" data-form-status aria-live="polite"></div>
+    </form>
+  </section>
+
+  {% if checks %}
+  <section class="card history-card" aria-labelledby="recent-checks">
+    <header><h2 id="recent-checks">Recent checks</h2></header>
+    <ul>
+      {% for check in checks %}
+      <li><a href="{{ url_for('players.result', check_id=check.id) }}"><span><strong>{{ check.player }}</strong><small>{{ check.created_at.strftime('%Y-%m-%d') }}</small></span><span>{% if check.verdict %}{{ check.verdict.headline }}{% elif check.status == 'failed' %}Failed{% else %}In progress{% endif %}</span></a></li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script type="module" src="{{ url_for('static', filename='js/players.js') }}"></script>{% endblock %}

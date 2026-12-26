@@ -20,7 +20,7 @@ or "not enough evidence".
 """
 
 import json
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -74,11 +74,13 @@ class PlayerModel:
     sharpness: float
     offset: float
     cutoff: float | None = None  # Set when the model is frozen.
+    inputs: list[str] = field(default_factory=lambda: list(GAME_INPUTS))
 
     @classmethod
-    def fit(cls, games: pd.DataFrame, marked: pd.Series) -> "PlayerModel":
-        """``games``: ``player`` and ``GAME_INPUTS``. ``marked`` is by player."""
-        inputs = games[GAME_INPUTS].to_numpy(dtype=float)
+    def fit(cls, games: pd.DataFrame, marked: pd.Series,
+            names: list[str] = GAME_INPUTS) -> "PlayerModel":
+        """``games``: ``player`` and the columns ``names``. ``marked`` is by player."""
+        inputs = games[names].to_numpy(dtype=float)
         centre, scale = np.nanmean(inputs, axis=0), np.nanstd(inputs, axis=0)
         inputs = np.nan_to_num((inputs - centre) / scale)
         player = marked.index.get_indexer(games["player"])
@@ -104,12 +106,12 @@ class PlayerModel:
             raise RuntimeError(f"the player model did not converge: {found.message}")
         return cls(
             centre.tolist(), scale.tolist(), found.x[:count].tolist(),
-            float(np.exp(found.x[count])), float(found.x[-1]),
+            float(np.exp(found.x[count])), float(found.x[-1]), inputs=list(names),
         )
 
     def game_scores(self, games: pd.DataFrame) -> np.ndarray:
         """A game without clock times counts as average there, not as suspicious."""
-        inputs = (games[GAME_INPUTS].to_numpy(dtype=float) - self.centre) / self.scale
+        inputs = (games[self.inputs].to_numpy(dtype=float) - self.centre) / self.scale
         return np.nan_to_num(inputs) @ self.weights
 
     def scores(self, games: pd.DataFrame) -> pd.Series:
@@ -155,7 +157,7 @@ def save_frozen(model: PlayerModel, times: TimeModel, extra: dict,
                 folder: Path = PLAYER_MODEL_DIRECTORY) -> None:
     times.save(folder)
     payload = {
-        "game_inputs": GAME_INPUTS, "min_scored_games": MIN_SCORED_GAMES,
+        "game_inputs": model.inputs, "min_scored_games": MIN_SCORED_GAMES,
         "model": asdict(model), **extra,
     }
     (folder / "player_model.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -163,6 +165,8 @@ def save_frozen(model: PlayerModel, times: TimeModel, extra: dict,
 
 def load_frozen(folder: Path = PLAYER_MODEL_DIRECTORY) -> tuple[PlayerModel, TimeModel, dict]:
     stored = json.loads((folder / "player_model.json").read_text(encoding="utf-8"))
-    if (stored["game_inputs"], stored["min_scored_games"]) != (GAME_INPUTS, MIN_SCORED_GAMES):
+    # Models frozen before ``inputs`` was stored get the default, GAME_INPUTS.
+    model = PlayerModel(**stored["model"])
+    if (stored["game_inputs"], stored["min_scored_games"]) != (model.inputs, MIN_SCORED_GAMES):
         raise ValueError("the frozen model was made with other inputs or another rule")
-    return PlayerModel(**stored["model"]), TimeModel.load(folder), stored
+    return model, TimeModel.load(folder), stored

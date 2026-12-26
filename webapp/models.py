@@ -40,6 +40,17 @@ GAME_STATUSES = (
 )
 ANALYSIS_ENGINES = ("nnue", "xgboost", "consensus")
 
+CHECK_STATUS_QUEUED = "queued"
+CHECK_STATUS_RUNNING = "running"
+CHECK_STATUS_COMPLETED = "completed"
+CHECK_STATUS_FAILED = "failed"
+CHECK_STATUSES = (
+    CHECK_STATUS_QUEUED,
+    CHECK_STATUS_RUNNING,
+    CHECK_STATUS_COMPLETED,
+    CHECK_STATUS_FAILED,
+)
+
 
 def _quoted_values(values: tuple[str, ...]) -> str:
     return ", ".join(f"'{value}'" for value in values)
@@ -376,6 +387,62 @@ class UnmatchedResult(Base):
     )
 
 
+class PlayerCheck(Base):
+    """One request to judge a player from their games, and its verdict."""
+
+    __tablename__ = "player_checks"
+    __table_args__ = (
+        sa.CheckConstraint(
+            f"status IN ({_quoted_values(CHECK_STATUSES)})",
+            name="ck_player_checks_status",
+        ),
+        sa.Index("ix_player_checks_status_created", "status", "created_at"),
+        sa.Index("ix_player_checks_owner_created", "owner_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True), primary_key=True, default=uuid.uuid4
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        UUID(as_uuid=True),
+        sa.ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    player: Mapped[str] = mapped_column(sa.String(100), nullable=False)
+    source_type: Mapped[str] = mapped_column(sa.String(16), nullable=False)
+    source_name: Mapped[str] = mapped_column(sa.String(255), nullable=False)
+    spool_path: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    status: Mapped[str] = mapped_column(
+        sa.String(16),
+        nullable=False,
+        default=CHECK_STATUS_QUEUED,
+        server_default=sa.text(f"'{CHECK_STATUS_QUEUED}'"),
+    )
+    games_done: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    games_total: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    verdict: Mapped[dict[str, Any] | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True
+    )
+    error_message: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    claimed_by: Mapped[str | None] = mapped_column(sa.String(255), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
+    attempt_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, default=0, server_default=sa.text("0")
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        sa.DateTime(timezone=True), nullable=False, server_default=sa.func.now()
+    )
+    completed_at: Mapped[datetime | None] = mapped_column(
+        sa.DateTime(timezone=True), nullable=True
+    )
+
+
 class RateLimitCounter(Base):
     """Hits for one rate-limit key in one fixed time window."""
 
@@ -390,6 +457,11 @@ class RateLimitCounter(Base):
 
 __all__ = [
     "ANALYSIS_ENGINES",
+    "CHECK_STATUSES",
+    "CHECK_STATUS_COMPLETED",
+    "CHECK_STATUS_FAILED",
+    "CHECK_STATUS_QUEUED",
+    "CHECK_STATUS_RUNNING",
     "GAME_STATUSES",
     "GAME_STATUS_ANALYZING",
     "GAME_STATUS_COMPLETED",
@@ -408,6 +480,7 @@ __all__ = [
     "AnalysisResult",
     "Base",
     "JobEvent",
+    "PlayerCheck",
     "RateLimitCounter",
     "UnmatchedResult",
     "User",
