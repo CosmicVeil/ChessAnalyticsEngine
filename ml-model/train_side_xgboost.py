@@ -4,7 +4,9 @@ Writes ``models/side_xgboost.json``, ``models/side_xgboost_expected.json`` (what
 people normally play) and ``models/side_scores_xgboost.csv`` (honest scores for
 ``evaluate_side_games.py``). The per-game model's files are not touched.
 
-``--ablation`` trains three simpler versions instead and saves only their
+Trains on ``side_examples.py`` plus simulated help (``side_example_trials.train_kept``).
+
+``--ablation`` trains three simpler versions instead, without simulated help, and saves only their
 scores, to show what each part of the design is worth:
 
 * ``naive``: just split each dataset game into its two sides, and summarise
@@ -19,12 +21,14 @@ Usage (from ml-model/):
 
 import argparse
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from xgboost import XGBClassifier
 
 from model_artifacts import model_artifact_path
+from side_example_trials import train_kept
 from side_examples import CONTEXT, OUTCOME, SideExamples, load_examples
 from side_features import ExpectedPlay, side_inputs
 from side_training import THREADS, cross_fit, fit_expected_play, side_scores_path
@@ -68,10 +72,13 @@ class SideXGBoost:
         self.expected.save(model_artifact_path(EXPECTED_FILENAME))
 
     @classmethod
-    def load(cls) -> "SideXGBoost":
+    def load(cls, folder: Path | None = None) -> "SideXGBoost":
+        def path(name: str) -> Path:
+            return folder / name if folder else model_artifact_path(name)
+
         model = XGBClassifier()
-        model.load_model(model_artifact_path(MODEL_FILENAME))
-        return cls(ExpectedPlay.load(model_artifact_path(EXPECTED_FILENAME)), model)
+        model.load_model(path(MODEL_FILENAME))
+        return cls(ExpectedPlay.load(path(EXPECTED_FILENAME)), model)
 
 
 def naive_features(examples: SideExamples) -> pd.DataFrame:
@@ -109,12 +116,11 @@ def main() -> None:
     )
     parser.add_argument("--ablation", action="store_true")
     args = parser.parse_args()
-    examples = load_examples()
     if args.ablation:
-        run_ablation(examples)
+        run_ablation(load_examples())
         return
     print("Training the per-side XGBoost model...", flush=True)
-    scores, final = cross_fit(examples, SideXGBoost.fit, SideXGBoost.score)
+    scores, final = train_kept(SideXGBoost.fit, SideXGBoost.score)
     scores.to_csv(side_scores_path("xgboost"), index=False)
     final.save()
     print(f"Saved {MODEL_FILENAME} and scores of {len(scores)} sides")

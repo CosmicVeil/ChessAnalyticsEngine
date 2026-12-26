@@ -7,6 +7,8 @@ sums over moves, so the accumulator can still be updated one move at a time.
 The per-game model needs ``transition_lag=2`` to skip the opponent's move; here
 there are no opponent moves, so the previous row is the player's own.
 
+Trains on ``side_examples.py`` plus simulated help (``side_example_trials.train_kept``).
+
 Writes ``models/side_nnue.pt`` and ``models/side_scores_nnue.csv``. This process
 must never import XGBoost (``compare_engines.py`` explains why).
 
@@ -15,6 +17,7 @@ Usage (from ml-model/):
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 import numpy as np
 import torch
@@ -22,9 +25,10 @@ import torch.nn as nn
 
 from model_artifacts import model_artifact_path
 from nnue_model import NNUENetwork
-from side_examples import SideExamples, load_examples
+from side_example_trials import train_kept
+from side_examples import SideExamples
 from side_features import ExpectedPlay, side_inputs
-from side_training import THREADS, cross_fit, fit_expected_play, side_scores_path
+from side_training import THREADS, fit_expected_play, side_scores_path
 
 
 MODEL_FILENAME = "side_nnue.pt"
@@ -113,8 +117,9 @@ class SideNNUE:
         }, model_artifact_path(MODEL_FILENAME))
 
     @classmethod
-    def load(cls) -> "SideNNUE":
-        stored = torch.load(model_artifact_path(MODEL_FILENAME), map_location="cpu")
+    def load(cls, folder: Path | None = None) -> "SideNNUE":
+        path = folder / MODEL_FILENAME if folder else model_artifact_path(MODEL_FILENAME)
+        stored = torch.load(path, map_location="cpu")
         if stored.get("format") != MODEL_FORMAT:
             raise ValueError(f"format: expected {MODEL_FORMAT!r}")
         config = SideNNUEConfig(**stored["config"])
@@ -131,7 +136,7 @@ class SideNNUE:
 def main() -> None:
     torch.set_num_threads(THREADS)
     print("Training the per-side NNUE model...", flush=True)
-    scores, final = cross_fit(load_examples(), SideNNUE.fit, SideNNUE.score)
+    scores, final = train_kept(SideNNUE.fit, SideNNUE.score)
     scores.to_csv(side_scores_path("nnue"), index=False)
     final.save()
     print(f"Saved {MODEL_FILENAME} and scores of {len(scores)} sides")

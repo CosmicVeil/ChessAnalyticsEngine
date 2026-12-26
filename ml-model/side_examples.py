@@ -61,7 +61,8 @@ UNUSED_COLUMNS = {"gap": -1, "gap_best_match": -1, "clock_before": -1, "time_spe
 # 0, 10, 25 and 50% on out-of-fold sides: more catches more bots, but by learning
 # how favourites play, and it loses engine games and simulated help.
 KIND_WEIGHTS = {"engine": 0.9, "bot": 0.1, "human": 0.45, "ok": 0.45, "opponent": 0.1}
-ENGINE_KINDS = ("engine", "bot")
+# "helped" only exists in ``side_more_examples.py``: people's sides with simulated help.
+ENGINE_KINDS = ("engine", "bot", "helped")
 
 
 @dataclass
@@ -207,22 +208,29 @@ def training_rows(sides: pd.DataFrame, fold: int | None) -> np.ndarray:
     return np.flatnonzero(allowed)
 
 
-def training_weights(sides: pd.DataFrame) -> np.ndarray:
+def training_weights(sides: pd.DataFrame, shares: dict | None = None) -> np.ndarray:
     """Weights averaging one: fixed shares per kind, and no bot counts too much.
+
+    ``shares`` replaces ``KIND_WEIGHTS``. Each class still sums to one half.
 
     Inside the bot games a bot counts by the square root of its number of
     games, as in ``side_model.fit_engine``; its opponents get the same weight.
     """
+    shares = shares or KIND_WEIGHTS
+    unknown = set(sides["kind"]) - set(shares)
+    if unknown:
+        raise ValueError(f"no training weight for {sorted(unknown)}")
     weights = np.ones(len(sides))
-    from_bots = (sides["source"] == "bot").to_numpy()
+    from_bots = sides["kind"].isin(["bot", "opponent"]).to_numpy()
     counts = sides[from_bots].groupby(["kind", "group"])["id"].transform("size")
     weights[from_bots] = counts.to_numpy() ** -0.5
-    present = [kind for kind in KIND_WEIGHTS if (sides["kind"] == kind).any()]
-    for kinds in (ENGINE_KINDS, ("human", "ok", "opponent")):
-        total = sum(KIND_WEIGHTS[kind] for kind in kinds if kind in present)
-        for kind in set(kinds) & set(present):
+    present = [kind for kind in shares if (sides["kind"] == kind).any()]
+    for engines in (True, False):
+        kinds = [kind for kind in present if (kind in ENGINE_KINDS) == engines]
+        total = sum(shares[kind] for kind in kinds)
+        for kind in kinds:
             rows = (sides["kind"] == kind).to_numpy()
-            weights[rows] *= KIND_WEIGHTS[kind] / total / weights[rows].sum()
+            weights[rows] *= shares[kind] / total / weights[rows].sum()
     return weights * len(sides) / weights.sum()
 
 

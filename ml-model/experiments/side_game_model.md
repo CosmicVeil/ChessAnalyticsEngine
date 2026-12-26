@@ -10,6 +10,7 @@ Locked and marked players were not used.
 - **Examples:** TCEC sides and 2400+ bots against Lichess sides, ok development players and the bots' human opponents. The opponents share their games with the bots, so the game itself cannot tell the two labels apart.
 - **Inputs:** played quality minus what people usually play in that kind of position (a residual). Not inputs: rating, rating gap, clock, game length, minimum, maximum, last evaluation. The position after the player's last move is never read.
 - **Splits:** the game models' held-out games stay held out. The rest is out of fold by player trio or bot. A person in the tested fold trains nothing (213 people met several bots). 923 history sides whose game is also in the dataset are left out, and so are the dataset games of locked players (177, of which 48 held out).
+- **One gap, found later:** 192 history games were played between two ordinary players in different folds, so one side trains while the other is tested. Both are labelled human and nobody is scored by a model trained on their own moves. Leaving their 54 sides out of the 3,993 that set the cutoff moves the bot, opponent and simulated-help results of the current version by 0.2 points at most; the models were not retrained without them.
 - **Never trained on simulated help,** so that test cannot be passed by learning how the simulation is made.
 
 ## 1. How much should the few bot games count? (XGBoost only)
