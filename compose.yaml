@@ -62,6 +62,16 @@ services:
     command: ["python", "-m", "webapp.result_worker"]
     depends_on: *app-deps
 
+  # Judges players. Needs no Kafka: its queue is a PostgreSQL table.
+  player-worker:
+    <<: *app
+    command: ["python", "-m", "webapp.player_worker"]
+    volumes:
+      - pgn-spool:/spool
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
   pipeline:
     <<: *app
     command: ["python", "python-pipeline/live_pipeline.py"]

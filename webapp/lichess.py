@@ -20,6 +20,10 @@ _USERNAME = re.compile(r"[A-Za-z0-9_-]{2,30}")
 # Standard-chess speeds only: variants (Chess960, Crazyhouse, ...) would not
 # match what the engines were trained on.
 STANDARD_PERF_TYPES = "ultraBullet,bullet,blitz,rapid,classical,correspondence"
+# A player check copies how the player model's training histories were chosen:
+# the latest 50 rated games, without bullet.
+HISTORY_PERF_TYPES = "blitz,rapid,classical"
+HISTORY_MAX_GAMES = 50
 DEFAULT_PLAYER_MAX_GAMES = 100
 MAX_PLAYER_MAX_GAMES = 500
 MAX_PLAYER_SINCE_DAYS = 3650
@@ -82,10 +86,14 @@ class PlayerGamesRef:
     max_games: int = DEFAULT_PLAYER_MAX_GAMES
     since_days: int | None = None
     since_ms: int | None = None
+    perf_types: str = STANDARD_PERF_TYPES
+    rated_only: bool = False
 
     @property
     def export_url(self) -> str:
-        query = {"max": self.max_games, "perfType": STANDARD_PERF_TYPES}
+        query = {"max": self.max_games, "perfType": self.perf_types}
+        if self.rated_only:
+            query["rated"] = "true"
         if self.since_ms is not None:
             query["since"] = self.since_ms
         return f"{LICHESS_GAMES_API_ROOT}/{self.username}?{urlencode(query)}"
@@ -168,6 +176,17 @@ def player_games_ref(
     return PlayerGamesRef(username, max_games, since_days, since_ms)
 
 
+def player_history_ref(raw_player: str) -> PlayerGamesRef:
+    """The games a player check reads, whoever the player is."""
+
+    return PlayerGamesRef(
+        parse_player(raw_player),
+        HISTORY_MAX_GAMES,
+        perf_types=HISTORY_PERF_TYPES,
+        rated_only=True,
+    )
+
+
 class LichessClient:
     """Opens a PGN export as a binary stream for the spool to consume."""
 
@@ -236,4 +255,5 @@ __all__ = [
     "parse_player",
     "parse_study_url",
     "player_games_ref",
+    "player_history_ref",
 ]

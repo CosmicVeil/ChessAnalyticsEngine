@@ -297,6 +297,7 @@ class WebDependencies:
     account_store: object | None = None
     lichess_client: object | None = None
     rate_limiter: object | None = None
+    player_check_store: object | None = None
 
 
 __all__ = [

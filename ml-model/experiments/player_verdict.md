@@ -1,0 +1,67 @@
+# Player check: judging anyone from their games
+
+`player_verdict.py` takes a Lichess player or a PGN and says whether the play looks like engine help. It rebuilds the player model (`player_model.md`) on the retrained per-side game models (`side_more_examples.md`). Code: `score_player_sides.py`, `evaluate_player_verdict.py`, `player_verdict.py`.
+
+**The answer is evidence, not proof.** It misses about 7 of 10 marked players, and at realistic rates about half of the players with the strongest answer would be innocent.
+
+## Why a new version
+The first player model needed ratings, a second-best-move search and a 50,000-node search, so it only worked on the prepared dataset. The new one needs what every PGN has: the moves, and the clock times if they are there.
+
+## How it is tested
+- Same development players as before: 817 marked and 1,653 ok players with 10 or more scored games.
+- Every number is out of fold in both stages. A player's games are scored by game models that never saw that player, and weighed by a player model that never saw them either.
+- Marked players' games in the original dataset are labelled "human". Those rows were dropped when scoring that player.
+- The locked players were used up by the first model and were not touched. **There is no untouched final test**, so these numbers are slightly optimistic. A final test needs new players.
+
+## Three versions, fixed beforehand
+
+| Version | AUC | Caught, 1% of ok players flagged | 2400+ ok players flagged |
+| --- | --- | --- | --- |
+| Both game scores | 0.663 | 26.2% | 4.4% (9 of 206) |
+| + evenness of thinking time | 0.686 | 29.5% | 3.4% (7) |
+| **+ minus the usual score at that rating (kept)** | **0.687 (0.664-0.711)** | **29.6% (26.5-32.9)** | **1.9% (4)** |
+
+- Time adds 0.008 to 0.038 AUC. The rating step changes neither AUC nor catch clearly; it was kept because it halves the flags among strong ok players, which was the rule set in advance.
+- The first player model reached 30.5% and AUC 0.696 with inputs that a PGN does not have.
+
+## What the answers mean
+
+| Answer | Rule | Marked players | Ok players |
+| --- | --- | --- | --- |
+| `strong_signs` | Over the line, also without the best game | 26.1% (23.1-29.2) | 0.2% (0.1-0.6), 4 of 1,653 |
+| `one_game_decides` | Over the line only because of one game | 3.5% | 0.7% |
+| `no_strong_signs` | Not over the line | 70.4% | 99.0% |
+| `not_enough_games` | Fewer than 10 scored games | | |
+| `outside_tested_range` | Play worse than 99% of the ok players | | |
+
+If 1% of players cheat, 52% (27-82) of the players with `strong_signs` would be marked ones; if 5% do, 85% (66-96).
+
+## With less to go on
+Same models and line. Left number: over the line. Right number: `strong_signs`.
+
+| Input | Marked | Ok |
+| --- | --- | --- |
+| Everything | 29.6 / 26.1% | 1.0 / 0.2% |
+| No clocks | 20.4 / 15.7% | 0.2 / 0.0% |
+| No ratings | 25.9 / 21.8% | 0.4 / 0.2% |
+| Neither | 14.6 / 10.9% | 0.1 / 0.0% |
+| 10 random games | 29.1 / 23.6% | 2.5 / 0.2% |
+| 20 random games | 28.9 / 25.6% | 1.7 / 0.2% |
+
+Missing information makes the check miss more, not accuse more. With few games one game decides more often, which is why `one_game_decides` is a separate answer.
+
+## Problems found on the live path
+1. **PyTorch crashed next to XGBoost.** A `spawn` child imports the caller's main module again, and with it XGBoost. The NNUE now runs in its own script (`nnue_side_scores.py`).
+2. **The same games got another score on every run.** At 5,000 nodes Stockfish is swayed by what earlier games left in its hash table: two runs disagreed on the best move in 15% of moves. The engine now starts every game empty, and repeated runs are identical.
+3. **Random moves got "strong signs".** The game models learned "unlike normal play", and absurdly bad play is unlike it too. Ok players under 1700 were not flagged (0 of 98), but hardly any are under 1400. So play worse than 99% of the ok players is not judged. This was added after the comparison; it excludes 17 ok and 6 marked players, none of whom was flagged, so the rates above do not change.
+
+**Live against training path** (24 players, 826 games): player scores differ by +0.02 on average (standard error 0.04, spread 0.20), and all 24 answers are the same. The spread is the engine noise of point 2 in the stored training data.
+
+**Sanity check:** in 12 games between Stockfish at 50,000 nodes and Stockfish limited to 2000, the first gets `strong_signs` (2.05, above all 1,653 ok players) and the second `no_strong_signs` (-0.82).
+
+## Weak spots
+- **Winners.** Among players who win 70% or more, 3.8% of ok players are over the line. New or underrated strong players are the likeliest to be flagged wrongly.
+- **Quiet helpers.** Of marked players who win under half of their games, 3.7% are caught.
+- **Label noise.** Lichess marks players for more than engine use, and some may not have cheated yet in these games (rated, before July 2020).
+- **Other sites and over-the-board games** were never tested.
+- **Stockfish version.** The score only holds for Stockfish 19. With Debian's 17.1, the scores of 24 players rose by 0.13 on average (standard error 0.04) and 2 answers changed; the same shift would put 1.7% of ok players over the line instead of 1.0%. So the Docker image pins the official Stockfish 19 release by checksum. With it, Linux and the Mac give identical answers and scores for all 24 players. Measure again before changing the version.

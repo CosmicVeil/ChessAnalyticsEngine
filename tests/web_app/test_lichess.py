@@ -20,6 +20,7 @@ from webapp.lichess import (
     parse_player,
     parse_study_url,
     player_games_ref,
+    player_history_ref,
 )
 
 
@@ -152,6 +153,15 @@ class PlayerGamesRefTests(unittest.TestCase):
     def test_boundaries_are_accepted(self):
         player_games_ref("Ada", since_days=1, max_games=1, now=NOW)
         player_games_ref("Ada", since_days=3650, max_games=500, now=NOW)
+
+
+class PlayerHistoryRefTests(unittest.TestCase):
+    def test_asks_for_the_latest_rated_games_without_bullet(self):
+        query = parse_qs(urlsplit(player_history_ref("lichess.org/@/Ada").export_url).query)
+        self.assertEqual(query, {"max": ["50"], "perfType": ["blitz,rapid,classical"], "rated": ["true"]})
+
+    def test_analyses_still_ask_for_every_standard_game(self):
+        self.assertNotIn("rated", parse_qs(urlsplit(player_games_ref("Ada", since_days=None, max_games=100, now=NOW).export_url).query))
 
 
 class LichessPlayerClientTests(unittest.TestCase):

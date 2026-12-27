@@ -187,6 +187,83 @@ Five fresh 70/30 grouped splits (seeds 301-305) retrain the old pipeline (old da
 | Recall, both calibrated at 0.5% FPR | 89.1% | 91.2% | +2.1 points (0.5) | 5 of 5 |
 | Accuracy, both calibrated at 0.5% FPR | 95.6% | 96.4% | +0.8 points (0.15) | 5 of 5 |
 
+### Per-side game models (experiment, not live)
+
+The engines above give one score per game, so they cannot say *who* was engine-like. `train_side_xgboost.py` and `train_side_nnue.py` give each player their own score. They are local only: the live pipeline, database and website still use the per-game models.
+
+- **Examples.** One per side. Real bot-against-human games put both labels in the *same* game, so the kind of game cannot separate them.
+- **Inputs.** Each move counts as "what was played minus what people usually play in such a position" (`side_features.py`). Rating gap, game length, clocks and the final evaluation are not inputs.
+- **Splits.** The held-out games stay held out, both sides of a game stay together, and a tested bot or person never trains the model that scores them (`side_examples.py`).
+
+Each method at its own cutoff, flagging 1% of ordinary players' sides, with 95% intervals:
+
+| | Per-game consensus | Per-side consensus |
+| --- | --- | --- |
+| Bots' human opponents flagged (lower is better) | 47.4% (43.0-53.5) | **13.3% (10.1-16.6)** |
+| Simulated help for one player, 100% of moves | 3.0% (2.5-4.1) | **36.5% (30.8-41.1)** |
+| The same, 60% / 30% of moves | 1.9% / 1.3% | **11.9% / 3.4%** |
+| Ordinary players who outrate their opponent by 400+, flagged | 10.1% (9.0-11.2) | **2.1% (1.6-2.6)** |
+| Bot sides caught | **47.4% (40.9-55.8)** | 35.3% (26.6-44.6) |
+| Bot sides caught, compared with equally large favourites | 25.6% (20.2-33.1) | 25.5% (19.0-32.0) |
+| Engine games caught, held-out split, 0.33% of human games flagged | **91.0% (87.8-92.7)** | 75.4% (70.8-78.3) |
+
+The score now follows the player, but it is weaker at the old question "is this an engine game?". It also flags 13 times too many of the bots' opponents (some may use engines themselves) and 2-3% of ordinary players rated 2400+. `side_scorer.py` below stays: it is better at simulated help, but needs ratings and deeper searches. Experiments: `ml-model/experiments/side_game_model.md`.
+
+```bash
+cd ml-model
+../.venv/bin/python train_side_xgboost.py
+../.venv/bin/python train_side_nnue.py
+../.venv/bin/python score_side_references.py consensus
+../.venv/bin/python score_side_references.py scorer
+../.venv/bin/python evaluate_side_games.py
+```
+
+### Player-level model (experiment)
+
+A game score covers both players, so it cannot say who was engine-like. This model judges one player's history instead. It is local only, not part of the live pipeline, and its answer is evidence, never a verdict. The data are Lichess players who were or were not marked for breaking the rules, matched on rating, speed, period and number of games.
+
+1. `ml-model/side_scorer.py` scores one side of one game: how surprising the moves are for this rating in these positions.
+2. `ml-model/thinking_time.py` measures how even the thinking times are compared with what people need in those positions.
+3. `ml-model/player_model.py` combines a player's games. Only players are labelled, not games, so it learns how much the strongest games count (multiple-instance learning). Under 10 scored games the answer is "not enough evidence".
+
+On development players it has not seen, it catches 30.5% of marked players while flagging 1% of the others (95% interval 27.4-34.0%; AUC 0.70). Averaging the game scores catches 24.8% and win rate alone 15.7%. The goal was 80%. Most marked players show no trace in this evidence, and part of the score reflects underrated new accounts. If 1% of players cheated, only about a quarter of the flagged ones would be marked.
+
+The locked test, opened once on 586 players never used before, agrees: 28.4% caught (22.1-35.2%) at 0.8% flagged (3 of 392), AUC 0.70. A stricter rule, fixed beforehand, also requires the score to stay above the cutoff without the player's best game: 25.8% caught, 1 of 392 flagged. The locked set is now used up, so a changed model needs new players for its final test.
+
+From `ml-model/`: `evaluate_players.py develop` prints these numbers and `player_report.py PLAYER` lists the games behind a score. Every experiment, failures included, is in `ml-model/experiments/player_model.md`. The older `player_history.py` and `evaluate_player_model.py` hold the first experiment, on simulated cheaters.
+
+### Player check (live)
+
+Signed-in users enter a Lichess player, or a PGN and a name, on `/players` and get an answer about that player. It uses the per-side game models retrained on simulated help, and the evenness of the thinking times, over the latest 50 games (no bullet, no variants, at least 10 scored games).
+
+| Answer | Marked players who get it | Ordinary players who get it |
+| --- | --- | --- |
+| Strong signs of engine help | 26.1% (23.1-29.2) | 0.2% (0.1-0.6), 4 of 1,653 |
+| Some signs, but one game decides it | 3.5% | 0.7% |
+
+It misses about 7 of 10 marked players, so "no strong signs" clears nobody. If 1% of players cheat, about half of those with "strong signs" would be innocent. Play far below the tested range gets no score. The rates only hold for Stockfish 19, which the Docker image pins by checksum; use the same version for a local worker. The numbers are out of fold but have no untouched final test. Details: `ml-model/experiments/player_verdict.md`.
+
+```mermaid
+flowchart LR
+    A[Profile or PGN] --> B[Flask: spool + player_checks row]
+    B --> C[player_worker claims the row]
+    C --> D[Stockfish, 5,000 nodes per position]
+    D --> E[Per-side XGBoost and NNUE]
+    E --> F[Player model]
+    F --> G[Verdict in PostgreSQL]
+```
+
+The worker takes jobs from the PostgreSQL table, not from Kafka, because a verdict needs all games of a player together. It needs the frozen models in `ml-model/models/player_verdict/` (git-ignored) and refuses to start without them. To rebuild them, or to check someone without the website:
+
+```bash
+cd ml-model
+../.venv/bin/python score_player_sides.py xgboost
+../.venv/bin/python score_player_sides.py nnue
+../.venv/bin/python evaluate_player_verdict.py --freeze "pair + time, by rating" --side-models models/after_more_examples
+../.venv/bin/python player_verdict.py --pgn games.pgn --player NAME
+../.venv/bin/python player_verdict.py --lichess NAME_OR_PROFILE_URL
+```
+
 ### Limits: why not 0.1% false positives at 99% accuracy
 
 Nothing tried here gets close to both together. This is strong evidence, not a mathematical proof: a new kind of feature could still change it. The evidence, from training games and fresh splits (points marked \* were measured on the original 27k games):
@@ -239,7 +316,7 @@ Then start the whole stack from the repository root:
 docker compose up --build
 ```
 
-This launches PostgreSQL, Redpanda, the Redpanda console, a one-shot step that creates the Kafka topics, a one-shot Alembic migration, the Go feature extractor, the core Python pipeline, Flask, and both web workers. Open `http://localhost:5000` (set `WEB_PORT` to change the port and `SECRET_KEY` for anything beyond local use). Stop it with `docker compose down`; add `-v` to also delete the database, Kafka data, and spooled PGNs.
+This launches PostgreSQL, Redpanda, the Redpanda console, a one-shot step that creates the Kafka topics, a one-shot Alembic migration, the Go feature extractor, the core Python pipeline, Flask, both web workers, and the player-check worker. Open `http://localhost:5000` (set `WEB_PORT` to change the port and `SECRET_KEY` for anything beyond local use). Stop it with `docker compose down`; add `-v` to also delete the database, Kafka data, and spooled PGNs.
 
 The model artifacts are copied into the image at build time, so rebuild after retraining. The root `compose.yaml` includes `infra/docker-compose.yaml` and shares its project name, so it reuses the same PostgreSQL and Redpanda data as the manual setup below.
 
@@ -281,7 +358,7 @@ To restore a dump (this replaces the current database):
 
 ```bash
 # 1. Stop everything that writes to the database.
-docker compose -f compose.yaml -f compose.prod.yaml stop caddy web ingestion-worker result-worker pipeline postgres-backup
+docker compose -f compose.yaml -f compose.prod.yaml stop caddy web ingestion-worker result-worker player-worker pipeline postgres-backup
 # 2. Recreate an empty database.
 docker compose -f compose.yaml -f compose.prod.yaml exec postgres psql -U chess -d postgres -c "DROP DATABASE chess_analytics WITH (FORCE)" -c "CREATE DATABASE chess_analytics OWNER chess"
 # 3. Load the dump (pick the file you want from ./backups).
@@ -332,12 +409,13 @@ For debugging, stop the supervisor and start the same workers individually, each
 .venv/bin/python python-pipeline/prediction_reporter.py
 ```
 
-Keep Flask and both web adapter workers separate from the core launcher, with each command in its own terminal:
+Keep Flask and the web workers separate from the core launcher, with each command in its own terminal:
 
 ```bash
 .venv/bin/flask --app webapp run --port 5000
 .venv/bin/python -m webapp.ingestion_worker
 .venv/bin/python -m webapp.result_worker
+.venv/bin/python -m webapp.player_worker   # player checks; needs Stockfish
 ```
 
 Open `http://127.0.0.1:5000`. The health endpoint is `GET /api/health`.
@@ -421,12 +499,12 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `RATE_LIMITS_ENABLED` | Master switch for all rate limits | `true` |
 | `SIGN_IN_ATTEMPTS_PER_15_MIN` | Sign-in form submissions per client IP per 15-minute window | `20` |
 | `ACCOUNT_CREATIONS_PER_HOUR` | Create-account form submissions per client IP per hour | `10` |
-| `ANALYSES_PER_HOUR` | Analyses one account may start in any rolling hour | `20` |
+| `ANALYSES_PER_HOUR` | Analyses one account may start in any rolling hour (player checks: the same limit, counted separately) | `20` |
 | `MAX_ACTIVE_ANALYSES` | Unfinished (queued/parsing/live) analyses one account may have at once | `3` |
 | `BACKUP_HOUR_UTC` / `BACKUP_RETENTION_DAYS` | `postgres-backup` schedule and retention (`compose.prod.yaml` only) | `3` / `7` |
 | `WEB_PORT` | Host port for Flask in the Docker quick start (`compose.yaml` only) | `5000` |
 | `CHESS_ENGINE` | Fallback engine for focused standalone/debug reporter runs; web jobs carry their own persisted choice | `xgboost` |
-| `STOCKFISH_PATH` | Stockfish binary for the Go feature extractor | `stockfish` on `PATH` |
+| `STOCKFISH_PATH` | Stockfish binary for the Go feature extractor and the player checks | `stockfish` on `PATH` |
 
 ## HTTP surface
 
@@ -445,6 +523,10 @@ After cleanup, restart the stopped services and upload the PGN again to begin a 
 | `GET /api/analyses/<job_id>` | Owner-only job snapshot, counters, engine, and SSE resume cursor |
 | `GET /api/analyses/<job_id>/games` | Owner-only filtered, paginated game results |
 | `GET /api/analyses/<job_id>/events` | Owner-only durable SSE updates |
+| `GET /players` | Authenticated form for a player check, and recent checks |
+| `GET /players/<check_id>` | Owner-only progress and verdict |
+| `POST /api/player-checks` | Start a check from `lichess_player`, or `player_name` with `pgn_file` or `pgn_text` (rate-limited per account) |
+| `GET /api/player-checks/<check_id>` | Owner-only status, progress and verdict |
 | `GET /api/health` | Web, PostgreSQL, and Kafka health |
 
 ## Verification
@@ -464,7 +546,7 @@ The PostgreSQL tests are opt-in:
 
 ```bash
 export TEST_DATABASE_URL=postgresql+psycopg://chess:chess@localhost:15432/chess_analytics
-.venv/bin/python -m unittest tests.web_app.test_migrations_postgres tests.web_app.test_repository_postgres tests.web_app.test_adapter_integration_postgres tests.web_app.test_rate_limits -v
+.venv/bin/python -m unittest tests.web_app.test_migrations_postgres tests.web_app.test_repository_postgres tests.web_app.test_adapter_integration_postgres tests.web_app.test_rate_limits tests.web_app.test_player_checks -v
 ```
 
 The integration test exercises submission, PGN streaming, an immediate per-game result race, idempotent replay, source-ordered API results, and resumable SSE against real PostgreSQL transactions.

@@ -66,6 +66,9 @@ services:
   result-worker:
     environment: *prod-env
 
+  player-worker:
+    environment: *prod-env
+
   pipeline:
     environment: *prod-env
 
