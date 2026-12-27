@@ -25,6 +25,9 @@ REQUIRED_TABLES = {
     "analysis_results",
     "job_events",
     "unmatched_results",
+    "users",
+    "rate_limit_counters",
+    "player_checks",
 }
 
 
@@ -364,7 +367,10 @@ class MigrationPostgresTests(unittest.TestCase):
             AnalysisResult,
             Base,
             JobEvent,
+            PlayerCheck,
+            RateLimitCounter,
             UnmatchedResult,
+            User,
         )
 
         self.assertEqual(
@@ -390,6 +396,9 @@ class MigrationPostgresTests(unittest.TestCase):
                 AnalysisResult.__tablename__,
                 JobEvent.__tablename__,
                 UnmatchedResult.__tablename__,
+                User.__tablename__,
+                RateLimitCounter.__tablename__,
+                PlayerCheck.__tablename__,
             },
             REQUIRED_TABLES,
         )

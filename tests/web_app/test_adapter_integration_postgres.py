@@ -132,6 +132,25 @@ class AdapterIntegrationPostgresTests(unittest.TestCase):
                 "unmatched_results, analysis_jobs RESTART IDENTITY CASCADE"
             ))
 
+    @staticmethod
+    def _create_account(client) -> str:
+        """Sign up through the form and return the signed-in CSRF token."""
+        client.get("/create-account")
+        with client.session_transaction() as session:
+            csrf_token = session["csrf_token"]
+        client.post(
+            "/create-account",
+            data={
+                "csrf_token": csrf_token,
+                "display_name": "Integration Tester",
+                "email": f"integration-{uuid.uuid4()}@example.com",
+                "password": "correct horse battery staple",
+                "preferred_engine": "xgboost",
+            },
+        )
+        with client.session_transaction() as session:
+            return session["csrf_token"]
+
     def test_submission_streaming_results_replay_and_sse_are_one_flow(self) -> None:
         with tempfile.TemporaryDirectory() as spool_directory:
             settings = Settings(
@@ -140,6 +159,7 @@ class AdapterIntegrationPostgresTests(unittest.TestCase):
                 max_pgn_upload_bytes=1024 * 1024,
                 max_pasted_pgn_bytes=1024 * 1024,
                 secret_key="integration-test",
+                rate_limits_enabled=False,
             )
             spool = SpoolService(
                 Path(spool_directory),
@@ -151,10 +171,15 @@ class AdapterIntegrationPostgresTests(unittest.TestCase):
                 WebDependencies(self.store, spool, HealthyProbe()),
             )
             client = app.test_client()
+            csrf_token = self._create_account(client)
 
             response = client.post(
                 "/api/analyses",
-                data={"pgn_text": FIXTURE.read_text(encoding="utf-8")},
+                data={
+                    "csrf_token": csrf_token,
+                    "engine": "xgboost",
+                    "pgn_text": FIXTURE.read_text(encoding="utf-8"),
+                },
             )
             self.assertEqual(response.status_code, 202)
             job_id = uuid.UUID(response.get_json()["job"]["id"])
