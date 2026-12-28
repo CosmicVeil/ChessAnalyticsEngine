@@ -92,6 +92,9 @@ def collect_used(roots: list[Path]) -> None:
     names, files = set(), 0
     for root in roots:
         for path in data_files(root):
+            if not path.is_file():  # A worktree's link to a file read elsewhere.
+                print(f"not read: {path}")
+                continue
             names.update(names_in(path))
             files += 1
     if not names:
