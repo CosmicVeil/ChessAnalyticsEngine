@@ -59,6 +59,8 @@ def names_in(path: Path):
                     record = json.loads(line)
                 except json.JSONDecodeError:  # An interrupted last line.
                     continue
+                if not isinstance(record, dict):  # Engine results have no names.
+                    continue
                 if "player" in record:
                     yield record["player"].lower()
                 sides = record.get("players")
