@@ -117,10 +117,10 @@ def fetch_marked(status, banned) -> None:
 def look_up(seen: pd.DataFrame, status, banned, used: set[str], count: int) -> None:
     """Statuses of ``count`` random new names below the rating limit."""
     middle = seen.groupby("player")["rating"].median()
-    bots = set(seen.loc[seen["bot"], "player"])
+    skip = banned | used | set(seen.loc[seen["bot"], "player"])
     names = sorted(
         name for name in middle.index[middle < NEW_NAME_MAX_RATING]
-        if name not in banned | used | bots and USERNAME.fullmatch(name)
+        if name not in skip and USERNAME.fullmatch(name)
     )
     random.Random(SEED).shuffle(names)
     todo = [name for name in names[:count] if name not in status]
