@@ -14,10 +14,16 @@ only); add every checkout or worktree that holds data:
     curl -s https://database.lichess.org/standard/lichess_db_standard_rated_2020-08.pgn.zst \\
         | zstd -dc | head -n 27000000 > player_data/final_test/dump.pgn
     ../.venv/bin/python final_test_players.py collect
+
+A second set can follow another rating mix: ``--quota`` says how many marked
+players to take from each rating band, ``--exclude`` keeps an earlier set's
+players out, and ``--sightings`` reads a table (name, rating, speed, date,
+is bot; tab separated) that was cut from much more of a dump than fits as PGN.
 """
 
 import argparse
 import csv
+import datetime
 import hashlib
 import json
 import random
@@ -44,6 +50,17 @@ DAY = 24 * 3600 * 1000
 
 PGN_NAME = re.compile(r'\[(?:White|Black) "(.*)"\]')
 GAME_ID = re.compile(r"^(.+?) vs\. (.+) #\d+ (?:Clean|Cheating)$")
+
+
+def use_folder(folder: Path) -> None:
+    """Keep another set apart. The list of used names stays where it is."""
+    global STATUS_PATH, GAMES_PATH, FETCHES_PATH, PLAYERS_PATH, CHOSEN_PATH
+    folder.mkdir(parents=True, exist_ok=True)
+    STATUS_PATH = folder / STATUS_PATH.name
+    GAMES_PATH = folder / GAMES_PATH.name
+    FETCHES_PATH = folder / FETCHES_PATH.name
+    PLAYERS_PATH = folder / PLAYERS_PATH.name
+    CHOSEN_PATH = folder / CHOSEN_PATH.name
 
 
 def names_in(path: Path):
@@ -146,8 +163,45 @@ def look_up(names: list[str], fetch_users, pause: float) -> dict[str, str]:
     return known
 
 
+def read_sightings(path: Path):
+    """``match_players.sample_sightings`` tuples from a tab-separated table."""
+    with path.open(encoding="utf-8") as lines:
+        for line in lines:
+            name, rating, speed, date, bot = line.rstrip("\n").split("\t")
+            # One day in milliseconds; 719163 is the ordinal of 1970-01-01.
+            day = datetime.date.fromisoformat(date.replace(".", "-")).toordinal() - 719163
+            yield name, int(rating), speed, day * DAY, bot == "1"
+
+
+def parse_quota(text: str) -> list[tuple[int, int]]:
+    """``"1500:30,1800:40"`` to ``[(1500, 30), (1800, 40)]``, lowest band first."""
+    return sorted(tuple(map(int, part.split(":"))) for part in text.split(","))
+
+
+def marked_by_band(names, ratings, quota, look_up_batch) -> tuple[list[str], dict]:
+    """Look names up, band by band, until each band has its marked players."""
+    from fetch_player_labels import BATCH_SIZE
+
+    marked, status = [], {}
+    for place, (low, wanted) in enumerate(quota):
+        high = quota[place + 1][0] if place + 1 < len(quota) else float("inf")
+        band = [name for name in names if low <= ratings[name] < high]
+        found = []
+        for start in range(0, len(band), BATCH_SIZE):
+            if len(found) >= wanted:
+                break
+            batch = band[start:start + BATCH_SIZE]
+            status |= look_up_batch(batch)
+            found += [name for name in batch if status[name] == "marked"]
+        print(f"rated {low}+: {min(len(found), wanted)} of {wanted} marked, "
+              f"{len(band)} new players", flush=True)
+        marked += found[:wanted]
+    return marked, status
+
+
 def collect(dump: Path, lookups: int, marked_wanted: int, *, fetch_users=None,
-            history=None, pause: float | None = None) -> None:
+            history=None, pause: float | None = None, quota=None, exclude=(),
+            sightings: Path | None = None) -> None:
     import numpy as np
     import pandas as pd
 
@@ -161,25 +215,42 @@ def collect(dump: Path, lookups: int, marked_wanted: int, *, fetch_users=None,
     if not USED_PATH.exists():
         raise SystemExit(f"run the 'used' command first, to make {USED_PATH}")
     used = set(USED_PATH.read_text(encoding="utf-8").split()) | excluded_names()
+    for path in exclude:
+        with path.open(encoding="utf-8") as lines:
+            used |= {row["player"].lower() for row in csv.DictReader(lines)}
     history = history or fetch_history
+    fetch_users = fetch_users or labels.fetch_users
+    pause = labels.PAUSE_SECONDS if pause is None else pause
 
-    with dump.open(encoding="utf-8", errors="replace") as lines:
-        seen = eligible(match.sample_sightings(lines), used)
+    if sightings:
+        seen = eligible(read_sightings(sightings), used)
+    else:
+        with dump.open(encoding="utf-8", errors="replace") as lines:
+            seen = eligible(match.sample_sightings(lines), used)
     names = sorted(seen["player"].unique())
     random.Random(SEED).shuffle(names)
-    names = names[:lookups]
-    print(f"{seen['player'].nunique()} new players in the dump, looking up {len(names)}", flush=True)
-    status = look_up(names, fetch_users or labels.fetch_users,
-                     labels.PAUSE_SECONDS if pause is None else pause)
+    print(f"{len(names)} new players in the dump", flush=True)
+    if quota:
+        def look_up_batch(batch):
+            time.sleep(pause)
+            return look_up(batch, fetch_users, pause)
+
+        ratings = seen.groupby("player")["rating"].mean().to_dict()
+        marked_names, status = marked_by_band(names, ratings, quota, look_up_batch)
+        names = list(status)
+    else:
+        names = names[:lookups]
+        status = look_up(names, fetch_users, pause)
+        marked_names = [name for name in names if status[name] == "marked"][:marked_wanted]
     seen = seen[seen["player"].isin(names)]
     activity = np.log2(1 + seen.groupby("player").size())
 
-    # Each marked player: the speed seen most, and a window ending where seen last.
-    marked_names = [name for name in names if status[name] == "marked"][:marked_wanted]
+    # Each marked player: the speed seen most, and a window ending on the day first
+    # seen, since games long after may be from after the mark.
     own = seen[seen["player"].isin(marked_names)]
     jobs = {
         name: {
-            "until": int(games["date"].max()) + DAY,
+            "until": int(games["date"].min()) + DAY,
             "max": match.MAX_GAMES + match.SPARE_MARKED_GAMES,
             "perfType": games["speed"].mode()[0],
         }
@@ -261,11 +332,19 @@ def main() -> None:
     gather.add_argument("--dump", type=Path, default=DUMP_PATH)
     gather.add_argument("--lookups", type=int, default=LOOKUPS)
     gather.add_argument("--marked", type=int, default=MARKED)
+    gather.add_argument("--quota", type=parse_quota, metavar="LOW:COUNT,...")
+    gather.add_argument("--exclude", type=Path, nargs="*", default=[],
+                        help="players.csv of earlier sets")
+    gather.add_argument("--sightings", type=Path)
+    gather.add_argument("--folder", type=Path, help="write the set here instead")
     args = parser.parse_args()
     if args.command == "used":
         collect_used(args.roots)
-    else:
-        collect(args.dump, args.lookups, args.marked)
+        return
+    if args.folder:
+        use_folder(args.folder)
+    collect(args.dump, args.lookups, args.marked, quota=args.quota, exclude=args.exclude,
+            sightings=args.sightings)
 
 
 if __name__ == "__main__":

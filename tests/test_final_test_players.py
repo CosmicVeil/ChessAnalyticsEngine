@@ -85,3 +85,25 @@ def test_collect_freezes_new_matched_players(tmp_path, monkeypatch):
     assert list(players["status"]) == ["marked", "ok", "ok"]
     assert set(players["player"]) <= {"cheat", "fair1", "fair2", "fair3"}
     assert pd.read_csv(final.CHOSEN_PATH).groupby("player").size().nunique() == 1
+
+
+def test_collect_fills_a_rating_band_from_a_sightings_table(tmp_path, monkeypatch):
+    for name in ("USED_PATH", "STATUS_PATH", "GAMES_PATH", "FETCHES_PATH",
+                 "PLAYERS_PATH", "CHOSEN_PATH"):
+        monkeypatch.setattr(final, name, tmp_path / name.lower())
+    monkeypatch.setattr(lichess_api, "EXCLUDED_PATH", tmp_path / "excluded.txt")
+    monkeypatch.setattr(fetch_player_games, "excluded_names", lambda: set())
+    (tmp_path / "excluded.txt").write_text("")
+    final.USED_PATH.write_text("old\n")
+    (tmp_path / "first.csv").write_text("player\nfair3\n")
+    (tmp_path / "seen.tsv").write_text("".join(
+        f"{name}\t1800\tblitz\t2020.08.02\t0\n" for name in NAMES for _ in range(2)))
+
+    final.collect(
+        tmp_path / "unused.pgn", 0, 0,
+        fetch_users=lambda names: {n: {"tosViolation": n == "cheat"} for n in names},
+        history=fake_history, pause=0, quota=final.parse_quota("2200:5,1700:1"),
+        exclude=[tmp_path / "first.csv"], sightings=tmp_path / "seen.tsv")
+
+    players = pd.read_csv(final.PLAYERS_PATH)
+    assert sorted(players["player"]) == ["cheat", "fair1", "fair2"]
