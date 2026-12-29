@@ -29,6 +29,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.optimize import linear_sum_assignment
 
 import match_players as match
 from fetch_player_games import download, read_lines
@@ -40,6 +41,7 @@ from player_split import DATA_DIRECTORY
 OUT = DATA_DIRECTORY / "more_players"
 SEED = 1
 NEW_NAME_MAX_RATING = 1900  # Stronger new names are left to the final test set.
+ASSIGNMENT_ROUNDS = 30
 CANDIDATES = 3  # Per marked player; two are kept.
 COLUMNS = ["player", "rating", "speed", "date", "bot"]
 
@@ -176,16 +178,56 @@ def partner_jobs(marked, histories, candidates: pd.DataFrame, assigned) -> dict[
     return jobs
 
 
+def assign_speed(marked, unmarked) -> dict[str, list[str]]:
+    """The best partners in one speed whose games still overlap as a group.
+
+    Partners are paired one by one, but a group is cut to its earliest end date.
+    A partner who stopped long before the other one can leave too few games, so
+    such a pairing is ruled out and everyone is assigned again.
+    """
+    names, others = list(marked), list(unmarked)
+    good = {name: [] for name in names}
+    if not names or not others:
+        return good
+    own = {name: match.History(games) for name, games in marked.items()}
+    theirs = {name: match.History(games) for name, games in unmarked.items()}
+    costs = np.array(
+        [[match.mismatch_cost(own[n], theirs[o]) for o in others] for n in names])
+    for _ in range(ASSIGNMENT_ROUNDS):
+        good = {name: [] for name in names}
+        solvable = np.where(np.isfinite(costs), costs, 1000.0)
+        found = linear_sum_assignment(np.repeat(solvable, match.PARTNERS, axis=0))
+        for row, column in zip(*found, strict=True):
+            if np.isfinite(costs[row // match.PARTNERS, column]):
+                good[names[row // match.PARTNERS]].append(others[column])
+        ruled_out = False
+        for name, partners in good.items():
+            if len(partners) < match.PARTNERS:
+                continue
+            cut = match.cut_to_one_shape([marked[name], *(unmarked[p] for p in partners)])
+            if len(cut[0]) < match.MIN_GAMES:
+                earliest = min(partners, key=lambda p: unmarked[p]["date"].max())
+                costs[names.index(name), others.index(earliest)] = np.inf
+                good[name] = [p for p in partners if p != earliest]
+                ruled_out = True
+        if not ruled_out:
+            break
+    return good
+
+
 def assign(marked, unmarked) -> dict[str, list[str]]:
-    good = {}
-    for speed in match.SPEEDS:
-        good |= match.assign_partners(
-            {n: match.History(g) for n, g in marked.items() if g["speed"].iloc[0] == speed},
+    """Partners per speed, scarcest speed first, so nobody serves in two speeds."""
+    good, taken = {}, set()
+    for speed in reversed(match.SPEEDS):
+        found = assign_speed(
+            {n: g for n, g in marked.items() if g["speed"].iloc[0] == speed},
             {
-                n: match.History(g[g["speed"] == speed])
-                for n, g in unmarked.items() if (g["speed"] == speed).any()
+                n: g[g["speed"] == speed] for n, g in unmarked.items()
+                if n not in taken and (g["speed"] == speed).any()
             },
         )
+        taken |= {partner for partners in found.values() for partner in partners}
+        good |= found
     return good
 
 
@@ -212,7 +254,7 @@ def freeze(marked, unmarked, good, status, banned, old_ids: set[str]) -> None:
     ).hexdigest()
     ids = set(chosen["id"])
     print(f"{players['status'].value_counts().to_dict()}, {len(ids)} distinct games, "
-          f"{len(ids - old_ids)} not in the first dataset\nsha256 {digest}")
+          f"{len(ids - old_ids)} not downloaded before\nsha256 {digest}")
 
 
 def main() -> None:

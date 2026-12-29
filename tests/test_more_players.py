@@ -82,3 +82,20 @@ def test_freeze_keeps_complete_groups_and_refuses_banned_players(folders):
     assert len(pd.read_csv(folders[0] / "chosen_games.csv")) == 36
     with pytest.raises(SystemExit):
         more.freeze(marked, unmarked, good, status, {"p1"}, set())
+
+
+def test_a_partner_with_two_speeds_serves_only_once(folders):
+    marked = {"m1": history(1500, "a"), "m2": history(1500, "b", speed="rapid")}
+    both = pd.concat([history(1500, "c"), history(1500, "d", speed="rapid")])
+    good = more.assign(marked, {"p": both})
+    assert good == {"m1": [], "m2": ["p"]}
+
+
+def test_partners_who_never_played_at_the_same_time_are_not_grouped(folders):
+    long = history(1500, "a", count=90)
+    early = history(1500, "b", count=40).assign(date=lambda g: g["date"] - 45 * DAY)
+    late = history(1500, "c", count=45)
+    other = history(1500, "d", count=45)
+    good = more.assign({"m": long}, {"early": early, "late": late, "other": other})
+    assert sorted(good["m"]) == ["late", "other"]
+    assert more.assign({"m": long}, {"early": early, "late": late}) == {"m": ["late"]}
