@@ -65,3 +65,19 @@ Missing information makes the check miss more, not accuse more. With few games o
 - **Label noise.** Lichess marks players for more than engine use, and some may not have cheated yet in these games (rated, before July 2020).
 - **Other sites and over-the-board games** were never tested.
 - **Stockfish version.** The score only holds for Stockfish 19. With Debian's 17.1, the scores of 24 players rose by 0.13 on average (standard error 0.04) and 2 answers changed; the same shift would put 1.7% of ok players over the line instead of 1.0%. So the Docker image pins the official Stockfish 19 release by checksum. With it, Linux and the Mac give identical answers and scores for all 24 players. Measure again before changing the version.
+
+## The live scorer as a third input (tried, not kept)
+
+`evaluate_third_scorer.py` adds the rating-free scorer of `side_scorer_no_rating.py` to the kept version, cross-fitted like the other two. One candidate and its rule were fixed before the result: keep it only if AUC or catch at 1% clearly rises and neither clearly falls.
+
+| On the same development players | Current | With the live scorer |
+| --- | --- | --- |
+| AUC | 0.687 (0.664-0.711) | 0.691 (0.667-0.716) |
+| Caught, 1% of ok players flagged | 29.6% (26.2-33.0) | 29.9% (26.6-33.6) |
+| Marked with `strong_signs` | 26.1% (213 of 817) | 27.2% (222) |
+| Ok with `strong_signs` | 0.2% (4 of 1,653) | 0.4% (7) |
+| Caught without clocks | 20.4% | 23.0% |
+
+- **Not kept.** Paired difference: AUC -0.001 to +0.009, catch -1.1 to +2.2 points. Neither is clearly above zero.
+- The player model does use it (it takes over the XGBoost score's place), so it mostly repeats what the other scores already say.
+- It may help PGNs without clocks. That was not part of the rule and would need its own test on new players.
