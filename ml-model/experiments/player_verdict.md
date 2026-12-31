@@ -11,7 +11,7 @@ The first player model needed ratings, a second-best-move search and a 50,000-no
 - Same development players as before: 817 marked and 1,653 ok players with 10 or more scored games.
 - Every number is out of fold in both stages. A player's games are scored by game models that never saw that player, and weighed by a player model that never saw them either.
 - Marked players' games in the original dataset are labelled "human". Those rows were dropped when scoring that player.
-- The locked players were used up by the first model and were not touched. **There is no untouched final test**, so these numbers are slightly optimistic. A final test needs new players.
+- The locked players were used up by the first model and were not touched. These tuning numbers are slightly optimistic. Untouched final tests on new players came later: see [Final tests](#final-tests-30-december-2026).
 
 ## Three versions, fixed beforehand
 
@@ -65,3 +65,43 @@ Missing information makes the check miss more, not accuse more. With few games o
 - **Label noise.** Lichess marks players for more than engine use, and some may not have cheated yet in these games (rated, before July 2020).
 - **Other sites and over-the-board games** were never tested.
 - **Stockfish version.** The score only holds for Stockfish 19. With Debian's 17.1, the scores of 24 players rose by 0.13 on average (standard error 0.04) and 2 answers changed; the same shift would put 1.7% of ok players over the line instead of 1.0%. So the Docker image pins the official Stockfish 19 release by checksum. With it, Linux and the Mac give identical answers and scores for all 24 players. Measure again before changing the version.
+
+## The live scorer as a third input (tried, not kept)
+
+`evaluate_third_scorer.py` adds the rating-free scorer of `side_scorer_no_rating.py` to the kept version, cross-fitted like the other two. One candidate and its rule were fixed before the result: keep it only if AUC or catch at 1% clearly rises and neither clearly falls.
+
+| On the same development players | Current | With the live scorer |
+| --- | --- | --- |
+| AUC | 0.687 (0.664-0.711) | 0.691 (0.667-0.716) |
+| Caught, 1% of ok players flagged | 29.6% (26.2-33.0) | 29.9% (26.6-33.6) |
+| Marked with `strong_signs` | 26.1% (213 of 817) | 27.2% (222) |
+| Ok with `strong_signs` | 0.2% (4 of 1,653) | 0.4% (7) |
+| Caught without clocks | 20.4% | 23.0% |
+
+- **Not kept.** Paired difference: AUC -0.001 to +0.009, catch -1.1 to +2.2 points. Neither is clearly above zero.
+- The player model does use it (it takes over the XGBoost score's place), so it mostly repeats what the other scores already say.
+- It may help PGNs without clocks. That was not part of the rule and would need its own test on new players.
+
+## Final tests, 30 December 2026
+
+The check was declared final and scored once on each of two sets of new players (`score_final_test.py`, rules fixed beforehand). Model and cutoff unchanged. Brackets are 95% intervals.
+
+| | Stronger set (average rating 2082) | Lower-rated set (average about 1650) |
+| --- | --- | --- |
+| Judged, marked / ok | 234 / 468 | 220 / 443 |
+| Marked caught | 27.8% (22.1-34.0) | 6.8% (3.9-11.0) |
+| Ok flagged | 1.7% (0.7-3.3) | 0.9% (0.2-2.3) |
+| `strong_signs`, marked / ok | 25.2% / 0.9% | 5.5% / 0.5% |
+| AUC | 0.667 (0.623-0.709) | 0.535 (0.484-0.581) |
+| Win-rate rule, marked / ok | 15.0% / 1.7% | 1.4% / 0.5% |
+| Win-rate rule AUC | 0.634 | 0.537 |
+
+- Stronger set weighted to the tuning set's rating mix: 31.6% caught, 1.1% flagged, AUC 0.685.
+- On AUC the check is not clearly better than the win rate on either set.
+- **Lower-rated players: close to guessing.** Marked players there win 53% of games against 51% for ok players, so many of these games may hold no help. This test cannot tell that apart from the check missing it.
+- Both sets are used up. A changed check needs new players.
+
+## Tried after the check was built, not adopted
+- **1,596 more players in the last stage** (`retrain_player_check.py`): AUC 0.664 to 0.666 and catch 25.1% to 25.0% on 4,039 players. No real change. The shipped check caught 17% of these new marked players at its own cutoff.
+- **Why they are caught less** (rated 2000-2400, 23% against 32%): fewer of them win unusually often (21% win 70%+, against 40%). At equal win rates the figure would be about 30%.
+- **Five more inputs** (`try_player_signals.py`): only thinking time following the position's difficulty passed the preset rule, by 0.004 AUC with no clear gain in catch.
