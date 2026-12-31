@@ -4,6 +4,18 @@ Chess Analytics Engine turns complete chess games into one feature vector per ga
 
 The browser calls these outputs **model scores**. They are bounded to zero through one, but they are not calibrated probabilities and they do not prove cheating.
 
+## Current results
+
+Both kinds of model rarely flag clean players and miss much real cheating. No single "accuracy" figure says this, so the tables give what is caught next to what is wrongly flagged.
+
+| | Caught | Wrongly flagged | What it was measured on |
+| --- | --- | --- | --- |
+| Per-game consensus (XGBoost and NNUE) | 90.99% of engine games | 0.33% of human games | Engine-against-engine games, so a best case |
+| Player check, stronger new players (average rating 2082) | 27.8% of marked players | 1.7% of ordinary players | Final test, latest 50 games |
+| Player check, lower-rated new players (average about 1650) | 6.8% of marked players | 0.9% of ordinary players | Final test, latest 50 games |
+
+"Marked" means Lichess flagged the account, not that every game had help. No score here proves that anyone cheated.
+
 ## System shape
 
 ```text
@@ -241,7 +253,28 @@ Signed-in users enter a Lichess player, or a PGN and a name, on `/players` and g
 | Strong signs of engine help | 26.1% (23.1-29.2) | 0.2% (0.1-0.6), 4 of 1,653 |
 | Some signs, but one game decides it | 3.5% | 0.7% |
 
-It misses about 7 of 10 marked players, so "no strong signs" clears nobody. If 1% of players cheat, about half of those with "strong signs" would be innocent. Play far below the tested range gets no score. The rates only hold for Stockfish 19, which the Docker image pins by checksum; use the same version for a local worker. The numbers are out of fold but have no untouched final test. Details: `ml-model/experiments/player_verdict.md`.
+The rates above are out of fold on the players used to build the check, so they are slightly optimistic. The check was then frozen and scored once on each of two sets of new players (30 December 2026):
+
+| Final test | Stronger set (average rating 2082) | Lower-rated set (average about 1650) |
+| --- | --- | --- |
+| Players judged, marked / ordinary | 234 / 468 | 220 / 443 |
+| Marked players over the line | 27.8% (22.1-34.0) | 6.8% (3.9-11.0) |
+| Ordinary players over the line | 1.7% (0.7-3.3) | 0.9% (0.2-2.3) |
+| "Strong signs", marked / ordinary | 25.2% / 0.9% | 5.5% / 0.5% |
+| AUC (0.5 is guessing) | 0.667 (0.623-0.709) | 0.535 (0.484-0.581) |
+| AUC of win rate alone | 0.634 | 0.537 |
+
+By rating, the check is most useful from about 2000 up, weak from 1800 to 2000 and close to guessing for the lower-rated set. On neither set is its AUC clearly better than the win rate's. Both sets are now used up, so a changed check needs new players.
+
+"No strong signs" clears nobody. "Strong signs" accuses nobody either: at these final-test rates, if 1% of players cheat, about 8 to 9 in 10 of those given that answer would not be cheaters. This estimate is rough, because it rests on only 4 and 2 ordinary players with that answer.
+
+**Known engine help.** The check was also run, unchanged, on [ChessFraud](https://huggingface.co/datasets/artemlepin/chess-fraud) (CC BY 4.0): 505 five-minute games by 49 people, with each helped move labelled. The script is not in this repository yet.
+
+- **One game, players up to 1800:** AUC 0.89 when at least half of a side's moves were helped, 0.53 when fewer were.
+- **Whole players** (10 or more games): flagged 10 of 18 helped players up to 1800, 3 of 10 from 1800 to 2000 and 5 of 17 above 2000. None of the 25 was flagged on their clean games alone.
+- **Caution:** 30-game histories put together from different people's clean games went over the line 25-30% of the time below 2000. The groups are small, so the false-flag rate for this kind of play is not well known.
+
+Play far below the tested range gets no score. The rates only hold for Stockfish 19, which the Docker image pins by checksum; use the same version for a local worker. Details: `ml-model/experiments/player_verdict.md`.
 
 ```mermaid
 flowchart LR
@@ -288,6 +321,8 @@ How far to trust the old-pipeline-against-recalibrated numbers (27k games): most
 Before the fix the NNUE flagged nearly everything, so consensus was only as strict as XGBoost. To use clocks as a real signal, fix the calculation in the Go extractor, add human and AI games with clocks from similar time controls, retrain, and then remove the column from `IGNORED_COLUMNS`.
 
 Also note what these numbers measure: the AI class is TCEC engine-vs-engine games and the human class is elite Lichess blitz. Real cheating, where a human consults an engine for some moves, is harder to detect than this, so treat these rates as a best case.
+
+On the 505 ChessFraud games, where the help is known, the shipped consensus has AUC 0.606 (0.511 when under half of a side's moves were helped). Retraining on those games, split by player, gave 0.700 without move times and 0.720 with them. Times alone gave 0.513, and in three repeat splits they moved AUC by -0.008 to +0.017. The retrained models are not in use: they were trained and tested on the same tournaments, and at 5% of clean games flagged they caught only 14-17% of helped games in the main split. These games can no longer serve as a fresh test. The scripts are not in this repository yet.
 
 Authenticated web submissions persist an engine choice of `xgboost`, `nnue`, or `consensus` on each analysis job. The supervisor runs both optional engine workers; each worker scores only jobs that require it, and the reporter joins the required outputs per game. The joined result keeps the existing `xgboost_*` compatibility fields while its `engine` metadata records which engine produced them. `CHESS_ENGINE` remains available for focused standalone/debug reporter runs.
 
