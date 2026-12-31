@@ -193,7 +193,7 @@ class RouteTests(unittest.TestCase):
             ({"status": "running"}, [b"data-progress-bar"]),
             ({"status": "failed", "error_message": "Ada is not here"}, [b"This check failed", b"Ada is not here"]),
             ({"verdict": VERDICT}, [
-                b"Strong signs", b"4 of 1,653", b"2 of 1,653", b"5 of the counted games have no clock",
+                b"Strong signs", b"4 of 468", b"8 to 9 in 10", b"2 of 1,653", b"5 of the counted games have no clock",
                 b"3 bullet", b"not proof", b'rel="noopener noreferrer"', b"&lt;b&gt;Bob"]),
             ({"verdict": VERDICT | {"answer": "one_game_decides"}}, [b"because of one game"]),
             ({"verdict": VERDICT | {"answer": "no_strong_signs"}}, [b"does not clear the player"]),
