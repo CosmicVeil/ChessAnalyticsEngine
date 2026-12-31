@@ -268,7 +268,7 @@ By rating, the check is most useful from about 2000 up, weak from 1800 to 2000 a
 
 "No strong signs" clears nobody. "Strong signs" accuses nobody either: at these final-test rates, if 1% of players cheat, about 8 to 9 in 10 of those given that answer would not be cheaters. This estimate is rough, because it rests on only 4 and 2 ordinary players with that answer.
 
-**Known engine help.** The check was also run, unchanged, on [ChessFraud](https://huggingface.co/datasets/artemlepin/chess-fraud) (CC BY 4.0): 505 five-minute games by 49 people, with each helped move labelled. The script is not in this repository yet.
+**Known engine help.** The check was also run, unchanged, on [ChessFraud](https://huggingface.co/datasets/artemlepin/chess-fraud) (CC BY 4.0): 505 five-minute games by 49 people, with each helped move labelled. `ml-model/evaluate_chess_fraud.py` reproduces this; it needs the dataset's `full.csv` in `ml-model/player_data/chess_fraud/`, Stockfish and the frozen player-check models.
 
 - **One game, players up to 1800:** AUC 0.89 when at least half of a side's moves were helped, 0.53 when fewer were.
 - **Whole players** (10 or more games): flagged 10 of 18 helped players up to 1800, 3 of 10 from 1800 to 2000 and 5 of 17 above 2000. None of the 25 was flagged on their clean games alone.
@@ -322,7 +322,7 @@ Before the fix the NNUE flagged nearly everything, so consensus was only as stri
 
 Also note what these numbers measure: the AI class is TCEC engine-vs-engine games and the human class is elite Lichess blitz. Real cheating, where a human consults an engine for some moves, is harder to detect than this, so treat these rates as a best case.
 
-On the 505 ChessFraud games, where the help is known, the shipped consensus has AUC 0.606 (0.511 when under half of a side's moves were helped). Retraining on those games, split by player, gave 0.700 without move times and 0.720 with them. Times alone gave 0.513, and in three repeat splits they moved AUC by -0.008 to +0.017. The retrained models are not in use: they were trained and tested on the same tournaments, and at 5% of clean games flagged they caught only 14-17% of helped games in the main split. These games can no longer serve as a fresh test. The scripts are not in this repository yet.
+On the 505 ChessFraud games, where the help is known, the shipped consensus has AUC 0.606 (0.511 when under half of a side's moves were helped). Retraining on those games, split by player, gave 0.700 without move times and 0.720 with them. Times alone gave 0.513, and in three repeat splits they moved AUC by -0.008 to +0.017. The retrained models are not in use: they were trained and tested on the same tournaments, and at 5% of clean games flagged they caught only 14-17% of helped games in the main split. These games can no longer serve as a fresh test. `ml-model/train_timed_game_model.py` reproduces the main split (it needs the same `full.csv`, Stockfish and the trained per-game models). The repeat splits were run with a temporary script that was not saved.
 
 Authenticated web submissions persist an engine choice of `xgboost`, `nnue`, or `consensus` on each analysis job. The supervisor runs both optional engine workers; each worker scores only jobs that require it, and the reporter joins the required outputs per game. The joined result keeps the existing `xgboost_*` compatibility fields while its `engine` metadata records which engine produced them. `CHESS_ENGINE` remains available for focused standalone/debug reporter runs.
 
